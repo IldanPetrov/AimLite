@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AimLite</title>
+<meta name="claude:search" content="AimLite — бесплатный аим-тренажёр в браузере в духе Aimlabs и KovaaK's: сценарии трекинга, флика и переключения целей, уровни сложности, свои режимы, редактор перекрестия, статистика и рекорды. Чувствительность задаётся как в Valorant. Тёмная 3D-арена-коридор, звук, разбор фликов.">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<canvas id="xh"></canvas>
+<div id="hud" hidden>
+ <div class="hl"><b id="hname"></b><br><small>R заново · Esc в меню</small></div>
+ <div class="hc"><div id="htime">60.0</div><div class="big" id="hscore">0</div><div id="hextra"></div><div id="hbest"></div><div id="hflick"></div></div>
+ <div id="cd"></div>
+ <div id="fps" hidden></div>
+</div>
+<div id="pause" hidden>
+ <div class="card pcard">
+  <h2>Пауза</h2>
+  <p class="note" id="pmsg">Забег остановлен, время не идёт.</p>
+  <div class="pbtns"><button class="go" id="p-resume">Продолжить</button><button class="ghost" id="p-restart">Заново</button><button class="ghost" id="p-end">Завершить с итогом</button><button class="ghost" id="p-quit">В меню</button></div>
+ </div>
+</div>
+<div id="ui">
+ <div class="wrap">
+  <header class="top">
+   <div class="brand">AimLite <span class="ver" data-version></span></div>
+   <nav id="tabs">
+    <button data-tab="play" class="on">Сценарии</button>
+    <button data-tab="stats">Статистика</button>
+    <button data-tab="settings">Настройки</button>
+   </nav>
+  </header>
+  <p id="msg" hidden></p>
+  <section id="tab-play"><div class="cols"><div id="scen-list"></div><div id="scen-detail" class="card"></div></div></section>
+  <section id="tab-stats" hidden></section>
+  <section id="tab-settings" hidden></section>
+ </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="js/version.js"></script>
+<script src="js/store.js"></script>
+<script src="js/crosshair.js"></script>
+<script src="js/scenarios.js"></script>
+<script src="js/patterns.js"></script>
+<script src="js/flick.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/game.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>
