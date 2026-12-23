@@ -25,6 +25,9 @@
 - **Время забега** — 1, 2, 5 минут или без ограничения. В рекорды идёт только полный забег рейтинговой длины.
 - **Пауза на Esc**, отсчёт 3-2-1 перед стартом и после паузы.
 - **Звук**: выстрел, попадание, промах, звук трекинга, объёмный звук появления цели (слышно, где она появилась), тиканье последних 10 секунд. Каждый звук можно поменять или выключить.
+- **Конструктор сценариев** — собери свой режим: карта, число шаров, движение, тап или трекинг, HP, щит, реген, отдаление, время жизни. Есть шаблоны, а готовым сценарием можно поделиться кодом.
+- **Темы** — светлая, тёмная, серая или как в системе (по умолчанию). **Цвета шаров** настраиваются, есть пресет для дальтоников.
+- **Настройки видео** — сетка без ряби (текстура с мип-мапами), анизотропная фильтрация, масштаб рендера, MSAA.
 - **Редактор перекрестия** — цвет, толщина, длина, зазор, обводка, точка, пресеты.
 - **Счётчик FPS и худшего кадра** — включается в настройках.
 
@@ -37,9 +40,26 @@
 | **Switch Track Verified** | Два шара: один под щитом, второй неуязвим. Трекингом снимаешь щит, у тебя 1 с на тап по ядру. Попал — цели дальше, промах или опоздание — ближе. |
 | **Bardoz** | 6 маленьких статичных шаров на 40 м, переключение и точный клик. Промах ломает ближайший шар. |
 | **Bardoz Learning** | Bardoz с разбором каждого флика: на какую цель пошёл, ровно ли по прямой, перелёт или недолёт, профиль скорости (Next Target Impulse / Precise Flick), цветной трейс мыши. |
-| **Color Pick** | Тапни центр — появятся синий и красный шары, бей синий. Чем лучше, тем меньше времени на выбор. |
+| **Color Pick** | Шар в центре синий или красный — тапни его, потом сбей шар того же цвета. Чем лучше, тем меньше времени на выбор. |
 | **Scatter Track** | Большой шар трекаешь, из него вылупляются два маленьких — их тапаешь. |
 | **Breakaway** (4 варианта) | Тапни центр — где-то появляется шар и улетает по прямой. Дотрекать или зафликать. Сложность растёт по скорости или по размеру. |
+
+## Конструктор сценариев
+
+В списке сценариев нажмите **«+ Создать сценарий»**: меню уедет вправо, а слева будет живой предпросмотр карты и шаров. Красная полупрозрачная стенка показывает зону, где цели появляются и двигаются. Можно начать с шаблона или вставить чужой код.
+
+| Раздел | Что настраивается |
+|---|---|
+| Карта | Коридор 50×50, Зал 100×30, Коробка со своими размерами, Тоннель, Стена, Поле, Космос; расстояние до дальней стены |
+| Цели | Число шаров (1–6), радиус, дистанция, «активна одна цель» (остальные серые, как в Switch Track) |
+| Сетка появления | Столбцы × строки: цели встают только в центры свободных клеток (как в Gridshot) |
+| Движение | Статичные или паттерн: стрейфы, плавный рандом, гибрид, палка, убегает от прицела, против мыши, разворот при попадании, глобальный уклон; скорость, реакция, зона в градусах |
+| Шар | Тап (HP — число тапов) или трекинг (HP — секунды трекинга, можно бесконечное); реген HP |
+| Щит | Без щита, снимается трекингом (секунды) или тапами (число); реген щита; окно на добивание ядра и лимит тапов на добивание |
+| Правила | Время жизни цели, задержка появления, штраф за промах, «промах ломает ближайший шар», длительность для рейтинга |
+| Прогрессия | За каждое убийство: отдалять, уменьшать, ускорять (вместе или по отдельности); упущенная цель откатывает шаг |
+
+Готовый сценарий можно изменить, скопировать или **поделиться**: кнопка выдаёт строку `AIMLITE1:…`, которую другой игрок вставит у себя в конструкторе.
 
 ## Как запустить
 
@@ -91,8 +111,10 @@ index.html        разметка: меню, HUD, пауза
 css/app.css       стили
 js/version.js     номер версии (показывается в меню)
 js/store.js       состояние и сохранение (localStorage)
+js/theme.js       темы оформления и цвета шаров
 js/crosshair.js   перекрестие
 js/scenarios.js   сценарии, уровни, параметры
+js/custom.js      конструктор: карты, параметры, шаблоны, коды сценариев
 js/patterns.js    модели движения целей
 js/flick.js       разбор фликов (Bardoz Learning), без зависимостей
 js/audio.js       синтез звуков (Web Audio), объёмный звук
@@ -106,10 +128,10 @@ CHANGELOG.md      история версий
 ## Тесты
 
 ```bash
-npm test        # или: node tests/flick.test.js && node tests/version.test.js
+npm test
 ```
 
-Проверяет разбор фликов на синтетических движениях (ровный, дугой, перелёт, недолёт, флик в два приёма, эталонные профили скорости) и что номер версии совпадает в `package.json`, `js/version.js` и `CHANGELOG.md`. Те же проверки GitHub Actions запускает на каждый push и pull request.
+Проверяет разбор фликов на синтетических движениях (ровный, дугой, перелёт, недолёт, флик в два приёма, эталонные профили скорости), конструктор (очистка параметров, шаблоны, коды сценариев) и что номер версии совпадает в `package.json`, `js/version.js` и `CHANGELOG.md`. Те же проверки GitHub Actions запускает на каждый push и pull request.
 
 ## Как помочь проекту
 
@@ -134,10 +156,13 @@ Issues и pull requests приветствуются: новые сценари�
 - Valorant-style sensitivity (sens × 0.07° per count), configurable FOV, raw mouse input where supported.
 - Scenarios: Tracking (8 movement patterns), two-target Corridor, Switch Track Verified (shield → tap window), Bardoz (6 static targets), Bardoz Learning (per-flick analysis: target detection, straightness corridor, over/under-flick, speed profiles, speed-colored mouse trace), Color Pick, Scatter Track, Breakaway (4 variants).
 - Easy / Normal / Hard levels plus user-saved custom modes with their own records.
+- Scenario creator: 7 maps with adjustable back wall, 1–6 targets, static or any tracking pattern, tap or tracking HP, shields (tracking or tap) with regen and a finishing window, distance progression, one-active-target mode, target lifetime; templates and shareable `AIMLITE1:` codes.
+- Light, dark and gray themes (follows the system by default) and configurable target colors, including a colorblind preset.
+- Video settings: shimmer-free mip-mapped grid texture (or lines/off), anisotropic filtering, render scale, MSAA. The creator shows a live preview with the spawn zone, grid nodes and progression limits.
 - Run history, score/accuracy charts, record celebration, pause, countdowns, configurable synthesized sounds with spatial spawn cues, crosshair editor, FPS meter.
 
 **Run:** open `index.html` in Chrome/Edge (internet needed for the Three.js CDN), or serve the folder (`python -m http.server`). GitHub Pages works out of the box.
 
-**Extend:** `CLAUDE.md` documents the architecture and contracts so that Claude (or any assistant) can add scenarios, patterns, sounds or translations. Tests: `node tests/flick.test.js`.
+**Extend:** `CLAUDE.md` documents the architecture and contracts so that Claude (or any assistant) can add scenarios, patterns, sounds or translations. Tests: `npm test`.
 
 License: MIT.

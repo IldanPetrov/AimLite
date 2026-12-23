@@ -15,9 +15,11 @@ Scripts share one global `App`. Load order in `index.html` matters:
 | File | Responsibility |
 |---|---|
 | `js/version.js` | `App.VERSION` — single source of the displayed version. |
+| `js/theme.js` | Themes (`App.THEMES`, `App.theme.resolved/apply/arena/onChange/color`) and target colours (`App.BALL_COLORS`, `App.COLOR_PRESETS`). UI colours are CSS variables per `[data-theme]` in `app.css`; the arena palette comes from `App.theme.arena()`. |
 | `js/store.js` | `App.state` (settings, selection, presets, run history) and `App.save()` → `localStorage['aimlite-v1']`. New state keys: add to `DEF`, they are merged into old saves automatically. |
 | `js/crosshair.js` | Crosshair drawn on `<canvas id="xh">` in device pixels (respects `devicePixelRatio`). Presets + preview. |
 | `js/scenarios.js` | `App.SCENARIOS`, `App.LEVELS` (easy/normal/hard), `App.PARAMS` (editable parameters), `App.scenParams(sc, level)`, `App.presetOf(scenarioId, levelId)`, `App.paramFor(param, kind)`. |
+| `js/custom.js` | Scenario creator data: `App.CREATOR.MAPS/MOVES/DEFAULTS/NUM/TEMPLATES`, `sanitize` (clamps any input, including imported codes), `describe`, `encode/decode` (`AIMLITE1:` + base64 JSON), `toScenario`. `App.allScenarios()` = built-in + user scenarios, `App.findScenario(id)`. |
 | `js/patterns.js` | Target movement models `App.PAT.step[id](ball, ctx)`; they only change the heading `ball.hx, ball.hy` (unit vector). `App.PAT.init`, `App.PAT.wall`. |
 | `js/flick.js` | Pure math, no Three.js: `App.FLICK.pick` (which target a flick is going to), `App.FLICK.evaluate` (straightness, over/under-flick, stop, speed profiles), `App.FLICK.verdict`. |
 | `js/audio.js` | Web Audio synthesis, no audio files. `App.SOUNDS` (events → variants shown in settings), `App.sfx.*`. Spatial sounds via HRTF `PannerNode`; the listener follows the camera. |
@@ -26,6 +28,10 @@ Scripts share one global `App`. Load order in `index.html` matters:
 
 ### Core conventions
 
+- **Grid rendering.** Walls use `surf()`: with `st.video.grid === 'tex'` each surface gets a clone of one mip-mapped, anisotropic grid tile (`gridTile()`, 10 m with 2 m sub-cells) with `repeat/offset` so lines sit on multiples of the tile. Don't add thin `LineSegments` grids for new maps — they shimmer at distance; draw lines only in the `useLines()` branch. Video options live in `App.state.video` (`grid`, `gridA`, `aa`, `scale`, `aniso`); MSAA is fixed at context creation (`App.game.msaa`), the rest apply live via `App.game.applyVideo()`.
+- **Creator preview.** `App.game.preview(sc, lvl, { live, zone, shift })`: `live` runs `moveAll()` while idle, `zone` shows `zoneViz` (red zone plane, grid nodes from `cuNodes()`, progression limit), `shift` offsets the camera view (`setViewOffset`) so the scene centres left of the side panel. `start()` clears the shift.
+- **Maps and bounds.** `buildArena({ map, len, hw, hh, frame })` draws a themed map (box/corridor/hall, tunnel, wall, field, void) and sets `BX, BY` — the half-extents where targets may fly. `zoneLim()` and wall bounces use them, never the constant `C` directly.
+- **Colours.** Never hard-code target colours in `game.js`: use `COL`/`EMI`/`HEX[key]` (filled by `applyColors()` from settings). Add a new key to `App.BALL_COLORS` if a mode needs one.
 - **Units.** World units are metres. The player sits at the origin looking down `-Z`. Targets live on a plane at depth `dist` (or `R.D` in distance-progression modes). Movement zones are given in **degrees** (`zoneW × zoneH`) and converted per depth by `zoneLim(depth)`, capped by the corridor walls (`C = 25` → 50×50 m corridor).
 - **Sensitivity.** Valorant formula: yaw/pitch per mouse count = `sens × 0.07°`. FOV is horizontal (103 = Valorant on 16:9).
 - **Hit test.** Angle between the camera ray and the ball centre `< asin(r / distance)`. Per-ball radius `b.r` overrides `R.p.rad`. If several balls are under the crosshair, the nearest wins.
@@ -60,6 +66,7 @@ Scripts share one global `App`. Load order in `index.html` matters:
 | `pick` | Color Pick: centre tap → static blue + red balls; hit blue within `window × winStep^k` s (≥ `winMin`). |
 | `scatter` | Big ball (tracking HP) splits into two small moving balls (`smallRad`, `smallSpeed`) that must be tapped within `smallLife` s. |
 | `breakaway` | Centre tap → a ball flies straight from a random point (`pat: 'straight'`, `free`). `method`: `track` (kill by `ttk` s of tracking) or `tap` (one click); lifetime `life`. The trajectory is chosen so it never reaches a wall within its lifetime. Adaptive `R.k`: `adapt: 'speed'` ×(1+0.12k), `'precision'` radius ×0.88^k. |
+| `custom` | User scenario from the creator (`App.state.custom`, ids `c-…`, one level `normal`, rated duration `dur`). Per ball: `hp`, shield `sh`/`shOn`/`shBroken`, `since`/`shSince` (seconds without damage, for regen), `win` (finishing window after the shield breaks), `st` `act`/`inert` (`oneActive`). Tap layers lose `1/taps` per click, tracking layers `dt/seconds`. Grid spawns: `cuNodes()` (cell centres of the zone), `b.node`. Progression level `R.pk` (+1 per kill, −1 per lost target) drives `progDist` (R.D), `progShrink` (R.p.rad from `R.base.rad`) and `progSpeed` (R.p.speed) in `cuProgress()`. `winTaps` → `b.tapsLeft` after the shield breaks; `missBreak` loses the target nearest to the crosshair. Score: `% on target` if `inf`, else kills − penalty × misses. Arena from `p.map` (see `buildArena`). |
 
 ### Bardoz Learning analysis (`js/flick.js`)
 
@@ -85,6 +92,12 @@ Every parameter the kind reads must exist in `common` or in each level.
 **A movement pattern** — add `step.myPattern = (b, c) => { … }` in `patterns.js` (read `c = { dt, p, hit, P, vc }`, set `b.hx, b.hy`), then add `single('p-my', 'myPattern', 'Название', 'Описание')` to `SCENARIOS` to get it into the Tracking pack.
 
 **A new kind** — add an `xxxMode()` predicate next to the others in `game.js`; handle it in `active()`, `setup()`, the `mousedown` handler, the run section of `loop()` (an `xxxTick(dt, h)` function), visuals (colour/bar), HUD text, `nowScore()/nowAcc()` and `finish()`. In `ui.js`: `unit()`, `paramSummary()`, the result line in `renderDetail()`. Describe new parameters in `PARAMS` with `only: [kinds]` so they show up in the preset editor.
+
+**A creator option** — add the default to `DEFAULTS` and a row to `NUM` (numbers, with `sec` and `show(p)`) or to `ENUMS`/`BOOLS` in `custom.js`; read it in the `custom` kind code in `game.js` (`cuSpawn`, `customShot`, `customTick`); render toggles/chips in `creatorHtml()` in `ui.js`; mention it in `describe()` and add a case to `tests/custom.test.js`.
+
+**A map** — add an entry to `MAPS` in `custom.js` and a branch in `buildArena()` that draws it with the theme palette `P` and sets `BX, BY`.
+
+**A theme** — add an entry with an `arena` palette to `THEMES` in `theme.js` and a `[data-theme=…]` block of CSS variables in `app.css`.
 
 **A sound** — add an event to `SOUNDS` (label, default, options) and its variants to `V` in `audio.js`; call `App.sfx.play('event', pos?)`.
 

@@ -51,8 +51,8 @@
     cv.width = W; cv.height = H;
     const ctx = cv.getContext('2d');
     ctx.fillStyle = '#121826'; ctx.fillRect(0, 0, W / 2, H);
-    ctx.fillStyle = '#ff4d6d'; ctx.fillRect(W / 2, 0, W / 4, H);
-    ctx.fillStyle = '#34d399'; ctx.fillRect(W * 3 / 4, 0, W / 4, H);
+    ctx.fillStyle = App.theme ? App.theme.color('base') : '#ff4d6d'; ctx.fillRect(W / 2, 0, W / 4, H);
+    ctx.fillStyle = App.theme ? App.theme.color('on') : '#34d399'; ctx.fillRect(W * 3 / 4, 0, W / 4, H);
     const { n } = rects(c), s = Math.max(2, Math.min(10, Math.floor(110 / n)));
     paint(ctx, c, Math.round(W / 4 - n * s / 2), Math.round(H / 2 - n * s / 2), s);
     paint(ctx, c, Math.round(W * 0.625 - n / 2), Math.round(H / 2 - n / 2), 1);

@@ -1,12 +1,12 @@
 {
   "name": "aimlite",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "Lightweight browser aim trainer: tracking, flicking and target switching scenarios with Valorant-style sensitivity.",
   "private": true,
   "license": "MIT",
   "scripts": {
     "start": "npx --yes serve .",
-    "test": "node tests/flick.test.js && node tests/version.test.js"
+    "test": "node tests/flick.test.js && node tests/custom.test.js && node tests/version.test.js"
   },
   "repository": {
     "type": "git",

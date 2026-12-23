@@ -8,10 +8,11 @@
   // ---------- сцена ----------
   // Контекст с desynchronized: меньше задержка вывода кадра в Chrome/Edge.
   const glCanvas = document.createElement('canvas');
-  const glAttrs = { antialias: true, alpha: false, powerPreference: 'high-performance', desynchronized: true };
+  const AA = !(st.video && st.video.aa === false);   // MSAA задаётся при создании контекста — смена требует перезагрузки
+  const glAttrs = { antialias: AA, alpha: false, powerPreference: 'high-performance', desynchronized: true };
   const glCtx = glCanvas.getContext('webgl2', glAttrs) || glCanvas.getContext('webgl', glAttrs);
-  const renderer = glCtx ? new THREE.WebGLRenderer({ canvas: glCanvas, context: glCtx }) : new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const renderer = glCtx ? new THREE.WebGLRenderer({ canvas: glCanvas, context: glCtx }) : new THREE.WebGLRenderer({ antialias: AA, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2) * ((st.video && st.video.scale) || 1));
   renderer.setSize(innerWidth, innerHeight);
   renderer.domElement.id = 'gl';
   document.body.prepend(renderer.domElement);
@@ -20,24 +21,30 @@
   scene.fog = new THREE.Fog(0x0b0d12, 60, 220);
   const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 400);
   camera.rotation.order = 'YXZ';
-  scene.add(new THREE.HemisphereLight(0xc6d8ff, 0x1c2230, 1.0));
+  let hemi = new THREE.HemisphereLight(0xc6d8ff, 0x1c2230, 1.0); scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xffffff, 0.7); sun.position.set(4, 8, 6); scene.add(sun);
 
+  let viewShift = 0;                 // сдвиг картинки влево, когда справа открыта панель конструктора
   function applyView() {
     const a = innerWidth / innerHeight;
     camera.aspect = a;
     camera.fov = 2 * Math.atan(Math.tan(st.mouse.fov * Math.PI / 360) / a) * 180 / Math.PI;
+    if (viewShift) camera.setViewOffset(innerWidth, innerHeight, viewShift / 2, 0, innerWidth, innerHeight); else camera.clearViewOffset();
     camera.updateProjectionMatrix();
     renderer.setSize(innerWidth, innerHeight);
   }
   addEventListener('resize', applyView);
 
   // ---------- арена ----------
-  let arena = new THREE.Group(), arenaKey = '';
-  function label(t) {
+  // Карты строятся из простых поверхностей; цвета берутся из темы (App.theme.arena()).
+  // Сетка (настройки → Видео): 'tex' — текстура с мип-мапами и анизотропной фильтрацией (не рябит вдали),
+  // 'lines' — тонкие линии, 'off' — без сетки. BX, BY — полуразмеры пространства, где могут летать шары.
+  let arena = new THREE.Group(), arenaKey = '', arenaOpts = null, BX = C, BY = C;
+  const video = () => Object.assign({ grid: 'tex', gridA: 0.7, aa: true, scale: 1, aniso: 8 }, st.video || {});
+  function label(t, color) {
     const c = document.createElement('canvas'); c.width = 128; c.height = 64;
     const g = c.getContext('2d');
-    g.fillStyle = '#7d8db3'; g.font = '600 34px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = color; g.font = '600 34px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText(t, 64, 32);
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }));
     sp.scale.set(3, 1.5, 1); return sp;
@@ -47,43 +54,176 @@
     g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
     return new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color }));
   }
-  function buildArena(len, frameD, fw, fh) {
-    const key = [len, frameD, fw, fh].join('|');
+  const major = v => Math.abs(Math.round(v)) % 10 === 0;
+  const mixHex = (a, b, t) => { const ca = new THREE.Color(a), cb = new THREE.Color(b); return '#' + ca.lerp(cb, t).getHexString(); };
+  // Одна плитка сетки: 5 мелких клеток, жирная линия по краю. Мип-мапы усредняют линии вдали — ряби нет.
+  let tileTex = null, tileKey = '';
+  function gridTile(P) {
+    const v = video(), key = P.wall + ':' + P.mi + ':' + P.ma + ':' + v.gridA;
+    if (tileTex && tileKey === key) return tileTex;
+    if (tileTex) tileTex.dispose();
+    const S = 512, c = document.createElement('canvas'); c.width = c.height = S;
+    const g = c.getContext('2d'), wall = '#' + new THREE.Color(P.wall).getHexString();
+    g.fillStyle = wall; g.fillRect(0, 0, S, S);
+    g.fillStyle = mixHex(P.wall, P.mi, Math.min(1, v.gridA * 1.4));
+    for (let i = 1; i < 5; i++) { const x = Math.round(i * S / 5); g.fillRect(x - 2, 0, 4, S); g.fillRect(0, x - 2, S, 4); }
+    g.fillStyle = mixHex(P.wall, P.ma, v.gridA);
+    g.fillRect(0, 0, 4, S); g.fillRect(S - 4, 0, 4, S); g.fillRect(0, 0, S, 4); g.fillRect(0, S - 4, S, 4);
+    tileTex = new THREE.CanvasTexture(c); tileKey = key;
+    tileTex.wrapS = tileTex.wrapT = THREE.RepeatWrapping;
+    tileTex.anisotropy = Math.max(1, Math.min(v.aniso, renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 1));
+    return tileTex;
+  }
+  // Поверхность: при сетке-текстуре — свой клон плитки с повтором rw×rh и сдвигом, чтобы линии шли через каждые tile м от нуля.
+  function surf(geo, P, wm, rw, rh, u0, v0, tile) {
+    if (video().grid !== 'tex') return new THREE.Mesh(geo, wm);
+    const t = gridTile(P).clone(); t.needsUpdate = true;
+    t.repeat.set(rw / tile, rh / tile); t.offset.set(-u0 / tile, -v0 / tile);
+    return new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xffffff, map: t, roughness: 1, side: THREE.DoubleSide }));
+  }
+  const useLines = () => video().grid === 'lines';
+  // Прямоугольный коридор/зал: hx, hy — полуразмеры сечения.
+  function boxArena(P, wm, hx, hy, len) {
+    const L = len + 2, zc = -len / 2 + 1, e = 0.02;
+    const add = (w, h, p, r, u0, v0) => { const m = surf(new THREE.PlaneGeometry(w, h), P, wm, w, h, u0, v0, 10); m.position.set(...p); m.rotation.set(...r); arena.add(m); };
+    add(2 * hx, L, [0, -hy, zc], [-Math.PI / 2, 0, 0], -hx, 2);
+    add(2 * hx, L, [0, hy, zc], [Math.PI / 2, 0, 0], -hx, -len);
+    add(L, 2 * hy, [-hx, 0, zc], [0, Math.PI / 2, 0], 2, -hy);
+    add(L, 2 * hy, [hx, 0, zc], [0, -Math.PI / 2, 0], -len, -hy);
+    add(2 * hx, 2 * hy, [0, 0, -len], [0, 0, 0], -hx, -hy);
+    const fr = new THREE.Mesh(new THREE.PlaneGeometry(2 * hx, 2 * hy), wm); fr.position.set(0, 0, 2); arena.add(fr);
+    if (useLines()) {
+      const mi = [], ma = [];
+      for (let a = 0; a <= hx + 1e-6; a += 2) for (const x of a ? [a, -a] : [0]) {
+        const t = major(x) ? ma : mi;
+        t.push(x, -hy + e, 2, x, -hy + e, -len, x, hy - e, 2, x, hy - e, -len, x, -hy, -len + e, x, hy, -len + e);
+      }
+      for (let a = 0; a <= hy + 1e-6; a += 2) for (const y of a ? [a, -a] : [0]) {
+        const t = major(y) ? ma : mi;
+        t.push(-hx + e, y, 2, -hx + e, y, -len, hx - e, y, 2, hx - e, y, -len, -hx, y, -len + e, hx, y, -len + e);
+      }
+      for (let z = 0; z >= -len; z -= 2) {
+        const t = z % 10 === 0 ? ma : mi, cx = hx - e, cy = hy - e;
+        t.push(-cx, -cy, z, cx, -cy, z, cx, -cy, z, cx, cy, z, cx, cy, z, -cx, cy, z, -cx, cy, z, -cx, -cy, z);
+      }
+      arena.add(lines(mi, P.mi), lines(ma, P.ma));
+    }
+    for (let z = 10; z < len; z += 10) { const s = label(z + ' м', P.lbl); s.position.set(-hx + 2.5, -hy + 1.2, -z); arena.add(s); }
+    BX = hx; BY = hy;
+  }
+  function tunnelArena(P, wm, len) {
+    const Rt = 25, N = 48, circ = Math.round(2 * Math.PI * Rt / 10) * 10;
+    const cyl = surf(new THREE.CylinderGeometry(Rt, Rt, len + 2, N, 1, true), P, wm, circ, len + 2, 0, 0, 10);
+    cyl.rotation.set(Math.PI / 2, 0, 0); cyl.position.set(0, 0, -len / 2 + 1); arena.add(cyl);
+    const back = surf(new THREE.CircleGeometry(Rt, N), P, wm, 2 * Rt, 2 * Rt, -Rt, -Rt, 10); back.position.set(0, 0, -len); arena.add(back);
+    if (useLines()) {
+      const r = Rt - 0.03, mi = [], ma = [];
+      for (let z = 0; z >= -len; z -= 2) {
+        const t = z % 10 === 0 ? ma : mi;
+        for (let i = 0; i < N; i++) { const a = i / N * 2 * Math.PI, b = (i + 1) / N * 2 * Math.PI; t.push(r * Math.cos(a), r * Math.sin(a), z, r * Math.cos(b), r * Math.sin(b), z); }
+      }
+      for (let i = 0; i < 24; i++) { const a = i / 24 * 2 * Math.PI; (i % 6 === 0 ? ma : mi).push(r * Math.cos(a), r * Math.sin(a), 2, r * Math.cos(a), r * Math.sin(a), -len); }
+      arena.add(lines(mi, P.mi), lines(ma, P.ma));
+    }
+    for (let z = 10; z < len; z += 10) { const s = label(z + ' м', P.lbl); s.position.set(0, -Rt + 1.6, -z); arena.add(s); }
+    BX = BY = Rt * 0.7;
+  }
+  // Пол (и, если back, дальняя стена) без боковых стен. cell — мелкая клетка пола, м.
+  function floorArena(P, wm, len, back, FL, W, cell) {
+    const FLen = len + 40, tile = cell * 5;
+    const fl = surf(new THREE.PlaneGeometry(2 * W, FLen), P, wm, 2 * W, FLen, -W, 30, tile);
+    fl.rotation.set(-Math.PI / 2, 0, 0); fl.position.set(0, -FL, -len / 2 + 10); arena.add(fl);
+    const top = back ? 60 : 0;
+    if (back) { const wall = surf(new THREE.PlaneGeometry(2 * W, FL + top), P, wm, 2 * W, FL + top, -W, -FL, 10); wall.position.set(0, (top - FL) / 2, -len); arena.add(wall); }
+    if (useLines()) {
+      const mi = [], ma = [], e = 0.03;
+      for (let x = -W; x <= W + 1e-6; x += cell) (x % tile === 0 ? ma : mi).push(x, -FL + e, 20, x, -FL + e, -len);
+      for (let z = 20; z >= -len; z -= cell) (z % tile === 0 ? ma : mi).push(-W, -FL + e, z, W, -FL + e, z);
+      if (back) {
+        for (let x = -W; x <= W + 1e-6; x += 2) (major(x) ? ma : mi).push(x, -FL, -len + e, x, top, -len + e);
+        for (let y = -FL; y <= top + 1e-6; y += 2) (major(y + FL) ? ma : mi).push(-W, y, -len + e, W, y, -len + e);
+      }
+      arena.add(lines(mi, P.mi), lines(ma, P.ma));
+    }
+    for (let z = 10; z < Math.min(len, 160); z += 10) { const s = label(z + ' м', P.lbl); s.position.set(-6, -FL + 1.2, -z); arena.add(s); }
+    BX = W * 0.8; BY = FL - 0.5;
+  }
+  function voidArena(P) {
+    const n = 1800, a = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      const u = Math.random() * 2 - 1, t = Math.random() * 2 * Math.PI, r = 320 * Math.sqrt(1 - u * u);
+      a[3 * i] = r * Math.cos(t); a[3 * i + 1] = 320 * u; a[3 * i + 2] = r * Math.sin(t);
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(a, 3));
+    arena.add(new THREE.Points(g, new THREE.PointsMaterial({ color: P.ma, size: 2, sizeAttenuation: false })));
+    BX = BY = 200;
+  }
+  // o = { map, len, hw, hh, frame: { d, w, h } | null }
+  function buildArena(o) {
+    const P = App.theme.arena(), v = video(), key = JSON.stringify(o) + App.theme.resolved() + v.grid + v.gridA + v.aniso;
     if (key === arenaKey) return;
-    arenaKey = key;
+    arenaKey = key; arenaOpts = o;
+    scene.background = new THREE.Color(P.bg);
+    const far = o.map === 'field' || o.map === 'void' ? 380 : Math.max(220, o.len * 2.2);
+    scene.fog = new THREE.Fog(P.bg, o.map === 'void' ? 300 : 60, far);
+    camera.far = Math.max(400, far + 50); camera.updateProjectionMatrix();
+    scene.remove(hemi); hemi = new THREE.HemisphereLight(P.sky, P.gnd, 1.0); scene.add(hemi);
     scene.remove(arena);
-    arena.traverse(o => { o.geometry && o.geometry.dispose(); o.material && o.material.dispose && o.material.dispose(); });
+    arena.traverse(x => {
+      if (x.geometry) x.geometry.dispose();
+      if (x.material) { if (x.material.map && x.material.map !== tileTex) x.material.map.dispose(); x.material.dispose(); }
+    });
     arena = new THREE.Group();
-    const wm = new THREE.MeshStandardMaterial({ color: 0x121826, roughness: 1, side: THREE.DoubleSide });
-    const mk = (w, h, p, r) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), wm); m.position.set(...p); m.rotation.set(...r); arena.add(m); };
-    const L = len + 2, zc = -len / 2 + 1;
-    mk(2 * C, L, [0, -C, zc], [-Math.PI / 2, 0, 0]); mk(2 * C, L, [0, C, zc], [Math.PI / 2, 0, 0]);
-    mk(L, 2 * C, [-C, 0, zc], [0, Math.PI / 2, 0]); mk(L, 2 * C, [C, 0, zc], [0, -Math.PI / 2, 0]);
-    mk(2 * C, 2 * C, [0, 0, -len], [0, 0, 0]); mk(2 * C, 2 * C, [0, 0, 2], [0, 0, 0]);
-    const mi = [], ma = [], e = 0.02;
-    for (let a = -C; a <= C + 1e-6; a += 2) {
-      const t = Math.round(a) % 10 === 0 ? ma : mi;
-      t.push(a, -C + e, 2, a, -C + e, -len, a, C - e, 2, a, C - e, -len, -C + e, a, 2, -C + e, a, -len, C - e, a, 2, C - e, a, -len);
-      t.push(a, -C, -len + e, a, C, -len + e, -C, a, -len + e, C, a, -len + e);
-    }
-    for (let z = 0; z >= -len; z -= 2) {
-      const t = z % 10 === 0 ? ma : mi, c = C - e;
-      t.push(-c, -c, z, c, -c, z, c, -c, z, c, c, z, c, c, z, -c, c, z, -c, c, z, -c, -c, z);
-    }
-    arena.add(lines(mi, 0x1c2436), lines(ma, 0x34436a));
-    for (let z = 10; z < len; z += 10) { const s = label(z + ' м'); s.position.set(-C + 2.5, -C + 1.2, -z); arena.add(s); }
-    if (frameD) {
-      const p = [[-fw, -fh], [fw, -fh], [fw, fh], [-fw, fh], [-fw, -fh]].map(([x, y]) => new THREE.Vector3(x, y, -frameD));
-      arena.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(p), new THREE.LineBasicMaterial({ color: 0x4a5f8a, transparent: true, opacity: 0.6 })));
+    const wm = new THREE.MeshStandardMaterial({ color: P.wall, roughness: 1, side: THREE.DoubleSide });
+    const m = o.map || 'corridor';
+    if (m === 'tunnel') tunnelArena(P, wm, o.len);
+    else if (m === 'wall') floorArena(P, wm, o.len, true, 10, 100, 4);
+    else if (m === 'field') floorArena(P, wm, 600, false, 16, 300, 5);
+    else if (m === 'void') voidArena(P);
+    else boxArena(P, wm, o.hw || C, o.hh || C, o.len);
+    if (o.frame) {
+      const f = o.frame, p = [[-f.w, -f.h], [f.w, -f.h], [f.w, f.h], [-f.w, f.h], [-f.w, -f.h]].map(([x, y]) => new THREE.Vector3(x, y, -f.d));
+      arena.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(p), new THREE.LineBasicMaterial({ color: P.frame, transparent: true, opacity: 0.6 })));
     }
     scene.add(arena);
   }
+  App.theme.onChange(() => { if (arenaOpts) { arenaKey = ''; buildArena(arenaOpts); } });
+  function applyVideo() {
+    const v = video();
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2) * v.scale);
+    renderer.setSize(innerWidth, innerHeight);
+    if (arenaOpts) buildArena(arenaOpts);
+  }
+
+  // Подсветка зоны в конструкторе: полупрозрачная красная стенка там, где шары появляются и двигаются,
+  // точки — узлы сетки появления, пунктир — самая дальняя дистанция при отдалении.
+  const zoneViz = new THREE.Group(); zoneViz.visible = false; scene.add(zoneViz);
+  function buildZoneViz(nodes) {
+    zoneViz.children.slice().forEach(c => { zoneViz.remove(c); c.geometry.dispose(); c.material.dispose(); });
+    const p = R.p, z = zoneLim(R.D), col = 0xff3b4d;
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(2 * z.x, 2 * z.y), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+    plane.position.set(0, 0, -R.D - p.rad - 0.05); zoneViz.add(plane);
+    const rect = (w, h, d, op) => new THREE.Line(new THREE.BufferGeometry().setFromPoints([[-w, -h], [w, -h], [w, h], [-w, h], [-w, -h]].map(([x, y]) => new THREE.Vector3(x, y, -d))), new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: op, fog: false }));
+    zoneViz.add(rect(z.x, z.y, R.D + p.rad + 0.04, 0.9));
+    if (p.progDist && p.distStep > 0) { const d2 = Math.min(p.distMax, cuDmax()), z2 = zoneLim(d2); zoneViz.add(rect(z2.x, z2.y, d2, 0.4)); }
+    if (nodes && nodes.length) {
+      const a = new Float32Array(nodes.length * 3);
+      nodes.forEach((n, i) => { a[3 * i] = n.x; a[3 * i + 1] = n.y; a[3 * i + 2] = -R.D - p.rad - 0.03; });
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(a, 3));
+      zoneViz.add(new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 5, sizeAttenuation: false, transparent: true, opacity: 0.8, fog: false })));
+    }
+  }
 
   // ---------- шары ----------
-  const cOn = new THREE.Color(0x34d399), cOff = new THREE.Color(0xff4d6d), cDim = new THREE.Color(0x6b7280);
-  const eOn = new THREE.Color(0x0f5a3e), eOff = new THREE.Color(0x5a0f1f), eDim = new THREE.Color(0x1a1d24);
-  const cGold = new THREE.Color(0xffd166), eGold = new THREE.Color(0x8a5a00);
-  const cBlue = new THREE.Color(0x4aa8ff), eBlue = new THREE.Color(0x103a7a);
+  // Цвета из настроек (App.theme.color). COL — основной цвет, EMI — свечение (тот же цвет ×0,3), HEX — для вспышек.
+  const COL = {}, EMI = {}, HEX = {};
+  function applyColors() {
+    for (const d of App.BALL_COLORS) {
+      const c = new THREE.Color(App.theme.color(d.k));
+      COL[d.k] = c; EMI[d.k] = c.clone().multiplyScalar(0.3); HEX[d.k] = c.getHex();
+    }
+  }
+  applyColors();
   const tmpC = new THREE.Color(), tmpE = new THREE.Color();
   function makeBall() {
     const mat = new THREE.MeshStandardMaterial({ color: 0xff4d6d, emissive: 0x5a0f1f, roughness: 0.35, metalness: 0.1 });
@@ -119,19 +259,20 @@
   const pickMode = () => R.sc.kind === 'pick';
   const scatterMode = () => R.sc.kind === 'scatter';
   const breakMode = () => R.sc.kind === 'breakaway';
+  const customMode = () => R.sc.kind === 'custom';
   const planeMode = () => scatterMode() || breakMode() || pickMode();   // цели на стене на глубине dist
   const clickMode = () => R.sc.kind === 'click' || learnMode();
   const multi = () => corridor() || shieldMode();      // два движущихся шара в коридоре
   const pat = () => R.p.pattern || R.sc.pattern;
   const SHR = 1.35;                 // радиус щита относительно ядра
-  const active = () => multi() ? balls.slice(0, 2) : clickMode() ? balls.slice(0, R.p.count)
+  const active = () => multi() ? balls.slice(0, 2) : clickMode() ? balls.slice(0, R.p.count) : customMode() ? balls.slice(0, R.p.count).filter(b => b.live)
     : scatterMode() || pickMode() ? balls.slice(0, 3).filter(b => b.live) : breakMode() ? balls.slice(0, 2).filter(b => b.live) : [balls[0]];
   const posOf = b => ({ x: b.x, y: b.y, z: b.z });
   // Зона движения задаётся в градусах (ширина × высота), поэтому на любой дистанции она одинаковая для глаза и руки.
   const DEG = Math.PI / 180;
   function zoneLim(depth) {
-    const w = (R.p.zoneW || 50) / 2 * DEG, h = (R.p.zoneH || 20) / 2 * DEG, wall = C - R.p.rad - 0.3;
-    return { x: Math.min(wall, depth * Math.tan(w)), y: Math.min(wall, depth * Math.tan(h)) };
+    const w = (R.p.zoneW || 50) / 2 * DEG, h = (R.p.zoneH || 20) / 2 * DEG, m = R.p.rad + 0.3;
+    return { x: Math.min(BX - m, depth * Math.tan(w)), y: Math.min(BY - m, depth * Math.tan(h)) };
   }
   let yaw = 0, pitch = 0, prevQ = null, qd = { x: 0, y: 0 };
   const fwd = new THREE.Vector3(), upV = new THREE.Vector3();
@@ -161,19 +302,19 @@
     if (clickMode()) {
       b.z = -R.p.dist; limX = R.p.dist * R.p.spreadX; limY = R.p.dist * R.p.spreadY; minAng = 5 * R.p.rad / R.p.dist;
       fwd.set(0, 0, 0); camera.getWorldDirection(fwd);
-    } else { b.z = -R.D; const z = zoneLim(R.D); limX = z.x * 0.8; limY = z.y * 0.8; minAng = 0.12; }
+    } else { b.z = -R.D; const z = zoneLim(R.D); limX = z.x * 0.8; limY = z.y * 0.8; minAng = customMode() ? Math.max(0.05, 3 * R.p.rad / R.D) : 0.12; }
     const aim = { x: fwd.x, y: fwd.y, z: fwd.z };
     for (let i = 0; i < 30; i++) {
       b.x = rand(-limX, limX); b.y = rand(-limY, limY);
       const farFromOthers = others.every(o => angle(b, o) > minAng);
-      const notUnderAim = !clickMode() || angle(b, aim) > minAng;   // в Bardoz не спавнить прямо под прицелом
+      const notUnderAim = !(clickMode() || customMode()) || angle(b, aim) > minAng;   // не спавнить прямо под прицелом
       if (farFromOthers && notUnderAim) break;
     }
     b.hp = 1; b.age = 0; b.since = 9; b.live = true;
-    App.PAT.init(b, pat());
+    App.PAT.init(b, b.pat || pat());
   }
-  function kill(b) { App.sfx.kill(); R.kills++; flash(b, 0x2ee6d6); R.D = Math.min(R.p.maxD, R.D + R.p.step); R.maxD = Math.max(R.maxD, R.D); spawn(b); App.sfx.spawn(posOf(b)); }
-  function lose(b) { App.sfx.late(); R.lost++; flash(b, 0x6b7280); R.D = Math.max(R.p.startD, R.D - R.p.step); spawn(b); App.sfx.spawn(posOf(b)); }
+  function kill(b) { App.sfx.kill(); R.kills++; flash(b, HEX.hit); R.D = Math.min(R.p.maxD, R.D + R.p.step); R.maxD = Math.max(R.maxD, R.D); spawn(b); App.sfx.spawn(posOf(b)); }
+  function lose(b) { App.sfx.late(); R.lost++; flash(b, HEX.late); R.D = Math.max(R.p.startD, R.D - R.p.step); spawn(b); App.sfx.spawn(posOf(b)); }
 
   // ---------- Bardoz Learning: запись и разбор флика ----------
   const MAXS = 4096, CONE = 8 * Math.PI / 180;
@@ -333,17 +474,17 @@
       const aimV = { x: fwd.x, y: fwd.y, z: fwd.z };
       let nearB = list[0];
       for (const b of list) if (angle(b, aimV) < angle(nearB, aimV)) nearB = b;
-      R.miss++; R.pts -= Math.round(R.p.penalty * 100); App.sfx.miss(); flash(nearB, 0xff4d6d); spawn(nearB); App.sfx.spawn(posOf(nearB), 0.5);
+      R.miss++; R.pts -= Math.round(R.p.penalty * 100); App.sfx.miss(); flash(nearB, HEX.miss); spawn(nearB); App.sfx.spawn(posOf(nearB), 0.5);
       learnStart(prevCenter, aimX, aimY);
       return;
     }
-    if (h) { R.kills++; R.pts++; App.sfx.hit(); flash(h, 0x2ee6d6); spawn(h); App.sfx.spawn(posOf(h), 0.5); return; }
+    if (h) { R.kills++; R.pts++; App.sfx.hit(); flash(h, HEX.hit); spawn(h); App.sfx.spawn(posOf(h), 0.5); return; }
     // промах: ломается ближайший к прицелу шар, очки снимаются
     camera.getWorldDirection(fwd);
     const aim = { x: fwd.x, y: fwd.y, z: fwd.z };
     let near = list[0];
     for (const b of list) if (angle(b, aim) < angle(near, aim)) near = b;
-    R.miss++; R.pts -= R.p.penalty; App.sfx.miss(); flash(near, 0xff4d6d); spawn(near); App.sfx.spawn(posOf(near), 0.5);
+    R.miss++; R.pts -= R.p.penalty; App.sfx.miss(); flash(near, HEX.miss); spawn(near); App.sfx.spawn(posOf(near), 0.5);
   }
 
   function nearestToAim(list) {
@@ -354,10 +495,12 @@
     return near;
   }
 
-  // ---------- Color Pick: тапни центр — появятся синий и красный, бей синий; чем лучше, тем меньше времени ----------
+  // ---------- Color Pick: цвет центрального шара говорит, какой из двух шаров бить; чем лучше, тем меньше времени ----------
   const pickWin = () => Math.max(R.p.winMin, R.p.window * Math.pow(R.p.winStep, R.k));
+  const pkHex = c => c === 'a' ? HEX.pickA : HEX.pickB;
   function pkCenter() {
-    Object.assign(balls[0], { role: 'center', r: R.p.rad, x: 0, y: 0, z: -R.p.dist, live: true, spd: 0, pat: 'straight', hp: 1, col: null });
+    R.pkCol = Math.random() < 0.5 ? 'a' : 'b';
+    Object.assign(balls[0], { role: 'center', r: R.p.rad, x: 0, y: 0, z: -R.p.dist, live: true, spd: 0, pat: 'straight', hp: 1, col: R.pkCol });
     balls[1].live = balls[2].live = false;
   }
   function pkPair() {
@@ -368,29 +511,29 @@
         if (angle(b, aimC) > minA && (!other || angle(b, other) > sep)) break;
       }
     };
-    const blue = balls[1], red = balls[2];
-    [blue, red].forEach(b => Object.assign(b, { role: 'pick', r: R.p.rad, z: -R.p.dist, live: true, spd: 0, pat: 'straight', age: 0 }));
-    blue.col = 'blue'; red.col = 'red';
-    put(blue, null); put(red, blue);
+    const good = balls[1], bad = balls[2];   // balls[1] — нужного цвета, balls[2] — другого
+    [good, bad].forEach(b => Object.assign(b, { role: 'pick', r: R.p.rad, z: -R.p.dist, live: true, spd: 0, pat: 'straight', age: 0 }));
+    good.col = R.pkCol; bad.col = R.pkCol === 'a' ? 'b' : 'a';
+    put(good, null); put(bad, good);
     R.win = pickWin(); balls[0].live = false;
-    App.sfx.spawn(posOf(blue), 0.8);
+    App.sfx.spawn(posOf(good), 0.8);
   }
   function pkDone(ok, why, b) {
-    const blue = balls[1];
-    if (ok) { R.kills++; R.react += blue.age; R.k++; R.minWin = Math.min(R.minWin, R.win); App.sfx.hit(); flash(blue, 0x4aa8ff); }
+    const good = balls[1];
+    if (ok) { R.kills++; R.react += good.age; R.k++; R.minWin = Math.min(R.minWin, R.win); App.sfx.hit(); flash(good, pkHex(good.col)); }
     else {
-      if (why === 'red') { R.bad++; App.sfx.miss(); flash(b, 0xff4d6d); }
-      else if (why === 'miss') { R.miss++; App.sfx.miss(); flash(blue, 0x6b7280); }
-      else { R.late++; App.sfx.late(); flash(blue, 0x6b7280); }
+      if (why === 'wrong') { R.bad++; App.sfx.miss(); flash(b, HEX.miss); }
+      else if (why === 'miss') { R.miss++; App.sfx.miss(); flash(good, HEX.late); }
+      else { R.late++; App.sfx.late(); flash(good, HEX.late); }
       R.k = Math.max(0, R.k - 1);
     }
     pkCenter();
   }
   function pickShot() {
     const c = balls[0];
-    if (c.live) { if (hitBall([c]) === c) { flash(c, 0x2ee6d6); App.sfx.kill(); pkPair(); } else { R.cmiss++; App.sfx.miss(); } return; }
+    if (c.live) { if (hitBall([c]) === c) { flash(c, pkHex(c.col)); App.sfx.kill(); pkPair(); } else { R.cmiss++; App.sfx.miss(); } return; }
     const h = hitBall([balls[1], balls[2]]);
-    if (h === balls[1]) pkDone(true); else if (h === balls[2]) pkDone(false, 'red', h); else pkDone(false, 'miss');
+    if (h === balls[1]) pkDone(true); else if (h === balls[2]) pkDone(false, 'wrong', h); else pkDone(false, 'miss');
   }
   function pickTick(dt) {
     if (!balls[1].live) return;
@@ -405,7 +548,7 @@
     App.PAT.init(b, 'wander');
   }
   function scSplit(big) {
-    big.live = false; R.kills++; App.sfx.kill(); flash(big, 0x2ee6d6);
+    big.live = false; R.kills++; App.sfx.kill(); flash(big, HEX.hit);
     const a = Math.random() * Math.PI * 2;
     [balls[1], balls[2]].forEach((s, i) => {
       Object.assign(s, { role: 'small', r: R.p.smallRad, x: big.x, y: big.y, z: big.z, live: true, age: 0, hp: 1, spd: R.p.smallSpeed, pat: 'wander', free: false });
@@ -418,7 +561,7 @@
     const sm = [balls[1], balls[2]].filter(b => b.live);
     if (!sm.length) return;                            // пока большой жив, клики не наказываются
     const h = hitBall(sm);
-    if (h) { h.live = false; R.taps++; App.sfx.hit(); flash(h, 0x2ee6d6); }
+    if (h) { h.live = false; R.taps++; App.sfx.hit(); flash(h, HEX.hit); }
     else { R.miss++; App.sfx.miss(); }
     scCheck();
   }
@@ -428,7 +571,7 @@
     for (const s of [balls[1], balls[2]]) {
       if (!s.live) continue;
       s.age += dt;
-      if (s.age > R.p.smallLife) { s.live = false; R.lost++; App.sfx.late(); flash(s, 0x6b7280); scCheck(); }
+      if (s.age > R.p.smallLife) { s.live = false; R.lost++; App.sfx.late(); flash(s, HEX.late); scCheck(); }
     }
   }
 
@@ -443,30 +586,30 @@
     const rm = R.p.adapt === 'precision' ? Math.max(0.15, Math.pow(0.88, k)) : 1; // Precision: каждый успех −12% размера
     Object.assign(f, { role: 'fly', r: R.p.rad * rm, spd: R.p.speed * mult, pat: 'straight', free: true, z: -R.p.dist, hp: 1, age: 0, live: true });
     // Позиция и направление подбираются так, чтобы за всё время жизни цель не долетела до стены.
-    const wall = C - f.r - 0.3, travel = f.spd * R.p.life;
+    const wallX = BX - f.r - 0.3, wallY = BY - f.r - 0.3, travel = f.spd * R.p.life;
     let ok = false;
     for (let i = 0; i < 80 && !ok; i++) {
       f.x = rand(-z.x, z.x) * 0.6; f.y = rand(-z.y, z.y) * 0.6;
       if (Math.hypot(f.x, f.y) < R.p.dist * 0.1) continue;
       const a = Math.random() * Math.PI * 2; f.hx = Math.cos(a); f.hy = Math.sin(a);
       const ex = f.x + f.hx * travel, ey = f.y + f.hy * travel;
-      ok = Math.abs(ex) < wall && Math.abs(ey) < wall;
+      ok = Math.abs(ex) < wallX && Math.abs(ey) < wallY;
     }
     if (!ok) { const l = Math.hypot(f.x, f.y) || 1; f.hx = -f.x / l; f.hy = -f.y / l; }   // запасной вариант: лететь к центру
     balls[0].live = false; App.sfx.spawn(posOf(f), 0.8);
   }
   function bkDone(ok, why) {
     const f = balls[1];
-    if (ok) { R.kills++; R.k++; R.maxK = Math.max(R.maxK, R.k); App.sfx.hit(); flash(f, 0x2ee6d6); }
+    if (ok) { R.kills++; R.k++; R.maxK = Math.max(R.maxK, R.k); App.sfx.hit(); flash(f, HEX.hit); }
     else {
-      if (why === 'miss') { R.miss++; App.sfx.miss(); flash(f, 0xff4d6d); } else { R.late++; App.sfx.late(); flash(f, 0x6b7280); }
+      if (why === 'miss') { R.miss++; App.sfx.miss(); flash(f, HEX.miss); } else { R.late++; App.sfx.late(); flash(f, HEX.late); }
       R.k = Math.max(0, R.k - 1);
     }
     f.live = false; f.free = false; bkCenter();
   }
   function breakShot() {
     const c = balls[0], f = balls[1];
-    if (c.live) { if (hitBall([c]) === c) { flash(c, 0x2ee6d6); App.sfx.kill(); bkLaunch(); } else { R.cmiss++; App.sfx.miss(); } return; }
+    if (c.live) { if (hitBall([c]) === c) { flash(c, HEX.hit); App.sfx.kill(); bkLaunch(); } else { R.cmiss++; App.sfx.miss(); } return; }
     if (f.live && R.p.method === 'tap') { if (hitBall([f]) === f) bkDone(true); else bkDone(false, 'miss'); }
   }
   function breakTick(dt, h) {
@@ -476,6 +619,121 @@
     if (R.p.method === 'track' && h === f) { f.hp -= dt / R.p.ttk; if (f.hp <= 0) { bkDone(true); return; } }
     if (f.age > R.p.life) bkDone(false, 'late');
   }
+
+  // ---------- Свой сценарий (конструктор) ----------
+  // У шара: hp (доля 0..1), щит sh (доля) и shOn, since/shSince — сколько секунд без урона (для регена),
+  // win — сколько осталось окна на добивание после снятия щита, st — 'act' или 'inert' (режим «по одной»).
+  const cuRad = b => b.st === 'inert' ? 0 : b.shOn ? R.p.rad * SHR : R.p.rad;
+  const cuDmax = () => { const m = App.CREATOR.mapOf(R.p.map); return m.back ? Math.max(5, R.p.wallD - R.p.rad - 2) : 190; };
+  // Узлы сетки появления: центры клеток зоны (столбцы × строки) на текущей дистанции.
+  function cuNodes() {
+    const p = R.p; if (!p.gridOn) return null;
+    const z = zoneLim(R.D), out = [];
+    for (let j = 0; j < p.gridRows; j++) for (let i = 0; i < p.gridCols; i++)
+      out.push({ x: -z.x + (i + 0.5) * 2 * z.x / p.gridCols, y: -z.y + (j + 0.5) * 2 * z.y / p.gridRows, i: j * p.gridCols + i });
+    return out;
+  }
+  function cuSpawn(b, inert) {
+    const p = R.p;
+    b.pat = p.move === 'static' ? 'straight' : p.move; b.spd = p.move === 'static' ? 0 : p.speed; b.r = p.rad; b.free = false;
+    spawn(b);
+    b.z = -R.D;
+    const nodes = cuNodes();
+    if (nodes) {                       // только в свободный узел и не туда же, где цель только что была
+      const taken = new Set(balls.slice(0, p.count).filter(x => x !== b && x.live && x.node != null).map(x => x.node));
+      let free = nodes.filter(n => !taken.has(n.i) && n.i !== b.node);
+      if (!free.length) free = nodes.filter(n => !taken.has(n.i));
+      if (!free.length) free = nodes;
+      const n = free[Math.floor(Math.random() * free.length)];
+      b.x = n.x; b.y = n.y; b.node = n.i;
+    } else b.node = null;
+    b.st = inert ? 'inert' : 'act'; b.shOn = !!p.shield && !p.inf; b.sh = b.shOn ? 1 : 0; b.shSince = 9; b.win = 0; b.shBroken = false; b.tapsLeft = 0;
+  }
+  // Прогрессия: уровень R.pk растёт за убийство и падает за упущенную цель; от него радиус и скорость.
+  function cuProgress(d) {
+    const p = R.p;
+    R.pk = Math.max(0, R.pk + d);
+    if (p.progShrink) p.rad = Math.max(Math.min(p.radMin, R.base.rad), R.base.rad * Math.pow(1 - p.shrinkPct / 100, R.pk));
+    if (p.progSpeed && p.move !== 'static') p.speed = Math.min(Math.max(p.speedMax, R.base.speed), R.base.speed + p.speedStep * R.pk);
+    for (const b of balls.slice(0, p.count)) { b.r = p.rad; if (p.move !== 'static') b.spd = p.speed; }
+  }
+  function cuNext(b) {                 // b отыграл: решаем, кто станет активным, и респавним b
+    const p = R.p, live = balls.slice(0, p.count).filter(x => x !== b && x.live);
+    let inert = false;
+    if (p.oneActive && p.count > 1 && live.length) {
+      const nxt = live[Math.floor(Math.random() * live.length)];
+      nxt.st = 'act'; nxt.age = 0; inert = true; App.sfx.spawn(posOf(nxt));
+    }
+    if (p.respawn > 0) { b.live = false; b.respT = p.respawn; b.nextInert = inert; }
+    else { cuSpawn(b, inert); if (!inert) App.sfx.spawn(posOf(b), 0.6); }
+  }
+  function cuKill(b) {
+    const p = R.p;
+    R.kills++; App.sfx.kill(); flash(b, HEX.hit);
+    if (p.progDist) { R.D = Math.min(Math.min(p.distMax, cuDmax()), R.D + p.distStep); R.maxD = Math.max(R.maxD, R.D); }
+    cuProgress(1);
+    cuNext(b);
+  }
+  function cuLose(b, byMiss) {
+    const p = R.p;
+    R.lost++; App.sfx.late(); flash(b, byMiss ? HEX.miss : HEX.late);
+    if (p.progDist) R.D = Math.max(Math.min(p.dist, cuDmax()), R.D - p.distStep);
+    cuProgress(-1);
+    cuNext(b);
+  }
+  function cuBreak(b) {
+    b.shOn = false; b.sh = 0; b.shBroken = true; b.shSince = 0; b.win = R.p.window > 0 ? R.p.window : 0;
+    b.tapsLeft = R.p.type === 'tap' && R.p.winTaps > 0 ? R.p.winTaps : 0;
+    flash(b, HEX.shield); App.sfx.shieldBreak(posOf(b));
+  }
+  function customShot() {
+    const p = R.p, b = hitBall(active(), cuRad);
+    if (b) {
+      if (b.shOn) {
+        if (p.shType === 'tap') { R.taps++; b.sh -= 1 / p.shTaps; b.shSince = 0; if (b.sh <= 1e-6) cuBreak(b); else App.sfx.hit(); }
+        return;                          // щит под трекинг клик не снимает и не наказывает
+      }
+      if (p.type === 'tap') {
+        R.taps++; b.hp -= 1 / p.taps; b.since = 0;
+        if (b.hp <= 1e-6) cuKill(b);
+        else if (b.tapsLeft > 0 && --b.tapsLeft === 0) cuLose(b, true);   // тапы на добивание кончились
+        else App.sfx.hit();
+      }
+      return;
+    }
+    if (!App.CREATOR.hasTap(p)) return;
+    R.miss++; App.sfx.miss();
+    for (const x of balls.slice(0, p.count)) if (x.live && x.tapsLeft > 0 && --x.tapsLeft === 0) cuLose(x, true);
+    if (p.missBreak) {                 // промах ломает ближайшую к прицелу активную цель
+      const cand = active().filter(x => x.st !== 'inert');
+      if (cand.length) cuLose(nearestToAim(cand), true);
+    }
+  }
+  function customTick(dt, h) {
+    const p = R.p;
+    for (const b of balls.slice(0, p.count)) {
+      if (!b.live) { b.respT -= dt; if (b.respT <= 0) { cuSpawn(b, b.nextInert); if (!b.nextInert) App.sfx.spawn(posOf(b), 0.6); } continue; }
+      b.age += dt;
+      if (b.st === 'inert') continue;
+      const on = h === b;
+      if (b.shOn) {
+        if (on && p.shType === 'track') { b.sh -= dt / p.shT; b.shSince = 0; if (b.sh <= 0) cuBreak(b); }
+        else { b.shSince += dt; if (p.shRegen && b.shSince > p.shRegenDelay) b.sh = Math.min(1, b.sh + p.shRegenRate * dt); }
+      } else {
+        if (b.win > 0) { b.win -= dt; if (b.win <= 0) { cuLose(b); continue; } }
+        if (on && p.type === 'track' && !p.inf) { b.hp -= dt / p.ttk; b.since = 0; if (b.hp <= 0) { cuKill(b); continue; } }
+        else { b.since += dt; if (p.regen && !p.inf && b.since > p.regenDelay) b.hp = Math.min(1, b.hp + p.regenRate * dt); }
+        // снятый щит отрастает, если ядро не трогают (и нет окна на добивание)
+        if (b.shBroken && p.shRegen && !(p.window > 0) && !on) {
+          b.shSince += dt;
+          if (b.shSince > Math.max(1, p.shRegenDelay)) { b.sh = Math.min(1, b.sh + p.shRegenRate * dt); if (b.sh >= 1) { b.shOn = true; b.shBroken = false; b.tapsLeft = 0; } }
+        } else if (on) b.shSince = 0;
+      }
+      if (p.life > 0 && !p.inf && b.age > p.life) cuLose(b);
+    }
+  }
+  const cuScore = () => R.p.inf ? (R.runT > 0 ? R.onT / R.runT * 100 : 0) : +(R.kills - (App.CREATOR.hasTap(R.p) ? R.p.penalty * R.miss : 0)).toFixed(1);
+  const cuAcc = () => { if (!App.CREATOR.hasTap(R.p)) return R.runT > 0 ? R.onT / R.runT * 100 : null; const t = R.taps + R.miss; return t ? R.taps / t * 100 : null; };
 
   // ---------- Switch Track Verified ----------
   // Роли: active — под щитом, exposed — щит снят, идёт окно на тап, inert — серый неуязвимый.
@@ -488,12 +746,12 @@
     App.sfx.spawn(posOf(o));            // объёмный сигнал: откуда ждать следующую активную цель
   }
   function tapHit(b) {
-    App.sfx.hit(); R.kills++; R.react += (R.p.window - b.win); flash(b, 0x2ee6d6);
+    App.sfx.hit(); R.kills++; R.react += (R.p.window - b.win); flash(b, HEX.hit);
     R.D = Math.min(R.p.maxD, R.D + R.p.step); R.maxD = Math.max(R.maxD, R.D); swapFrom(b);
   }
   function tapFail(b, why) {
     if (why === 'miss') { R.miss++; App.sfx.miss(); } else { R.late++; App.sfx.late(); }
-    flash(b, why === 'miss' ? 0xff4d6d : 0x6b7280);
+    flash(b, why === 'miss' ? HEX.miss : HEX.late);
     R.D = Math.max(R.p.startD, R.D - R.p.step); swapFrom(b);
   }
   document.addEventListener('mousedown', e => {
@@ -503,6 +761,7 @@
     if (scatterMode()) { scatterShot(); return; }
     if (breakMode()) { breakShot(); return; }
     if (pickMode()) { pickShot(); return; }
+    if (customMode()) { customShot(); return; }
     if (!shieldMode()) return;
     const ex = balls.find(b => b.st === 'exposed');
     if (!ex) return;                   // клики, пока щит не снят, не наказываются
@@ -512,12 +771,20 @@
   function setup(sc, lvl) {
     R.sc = sc; R.lvl = lvl; R.p = App.scenParams(sc, lvl);
     applyView();
-    const fz = R.sc.kind === 'single' ? zoneLim(R.p.dist) : { x: 0, y: 0 };
-    buildArena(multi() ? Math.max(40, R.p.maxD + 10) : R.p.dist + 6, R.sc.kind === 'single' ? R.p.dist : 0, fz.x, fz.y);
+    zoneViz.visible = false; R.previewLive = false;
+    if (customMode()) {
+      const m = App.CREATOR.mapOf(R.p.map), box = m.id === 'box' ? [R.p.mapW, R.p.mapH] : m.box;
+      buildArena({ map: m.id, len: m.back ? R.p.wallD : 300, hw: box ? box[0] / 2 : 0, hh: box ? box[1] / 2 : 0, frame: null });
+    } else {
+      BX = BY = C;
+      const fz = R.sc.kind === 'single' ? zoneLim(R.p.dist) : null;
+      buildArena({ map: 'corridor', len: multi() ? Math.max(40, R.p.maxD + 10) : R.p.dist + 6, hw: C, hh: C, frame: fz ? { d: R.p.dist, w: fz.x, h: fz.y } : null });
+    }
     yaw = 0; pitch = 0; prevQ = null; qd = { x: 0, y: 0 };
     R.runT = 0; R.onT = 0; R.kills = 0; R.lost = 0; R.miss = 0; R.late = 0; R.react = 0; R.pts = 0;
     R.tl = []; R.tlNext = 0; R.paused = false;
     R.k = 0; R.maxK = 0; R.cmiss = 0; R.taps = 0; R.bad = 0;
+    balls.forEach(b => { b.shOn = false; b.shBroken = false; b.win = 0; b.respT = 0; });
     balls.forEach(b => { b.live = false; b.st = 'inert'; b.r = 0; b.spd = null; b.pat = null; b.free = false; b.col = null; b.role = null; });
     if (clickMode()) { camera.rotation.set(0, 0, 0); camera.updateMatrixWorld(); active().forEach(spawn); }
     R.win = 0; R.minWin = 1e9;
@@ -532,6 +799,11 @@
       trCur.n = 0; trCur.g.setDrawRange(0, 0); trPrev.n = 0; trPrev.g.setDrawRange(0, 0);
       learnStart({ x: 0, y: 0 }, 0, 0);
     }
+    else if (customMode()) {
+      R.D = Math.min(R.p.dist, cuDmax()); R.maxD = R.D; R.pk = 0; R.base = { rad: R.p.rad, speed: R.p.speed };
+      camera.rotation.set(0, 0, 0); camera.updateMatrixWorld();
+      for (let i = 0; i < R.p.count; i++) cuSpawn(balls[i], R.p.oneActive && i > 0);
+    }
     else if (multi()) {
       R.D = R.p.startD; R.maxD = R.D; spawn(balls[0]); spawn(balls[1]);
       if (shieldMode()) makeActive(balls[0]);
@@ -540,6 +812,7 @@
 
   // Текущие очки и точность — для графика итогов.
   function nowScore() {
+    if (customMode()) return cuScore();
     if (corridor()) return R.kills;
     if (shieldMode()) return R.kills;
     if (clickMode()) return R.pts;
@@ -549,6 +822,7 @@
     return R.runT > 0 ? R.onT / R.runT * 100 : 0;
   }
   function nowAcc() {
+    if (customMode()) return cuAcc();
     if (shieldMode()) { const t = R.kills + R.miss + R.late; return t ? R.kills / t * 100 : null; }
     if (pickMode()) { const t = R.kills + R.bad + R.miss + R.late; return t ? R.kills / t * 100 : null; }
     if (clickMode()) { const t = R.kills + R.miss; return t ? R.kills / t * 100 : null; }
@@ -568,7 +842,8 @@
     const acc = R.runT > 0 ? R.onT / R.runT * 100 : 0;
     const res = { s: R.sc.id, l: R.lvl, t: Date.now(), acc: +acc.toFixed(1), dur: st.dur,
       ranked: R.rankDur > 0 && st.dur === R.rankDur && R.runT >= R.rankDur - 0.05 };   // в рейтинг — только полный забег рейтинговой длины
-    if (corridor()) Object.assign(res, { score: R.kills, kills: R.kills, lost: R.lost, maxD: R.maxD });
+    if (customMode()) { const a = cuAcc(); Object.assign(res, { score: +(+cuScore()).toFixed(1), kills: R.kills, miss: R.miss, lost: R.lost, taps: R.taps, maxD: +R.maxD.toFixed(1), acc: a == null ? 0 : +a.toFixed(1) }); }
+    else if (corridor()) Object.assign(res, { score: R.kills, kills: R.kills, lost: R.lost, maxD: R.maxD });
     else if (shieldMode()) {
       const tries = R.kills + R.miss + R.late;
       Object.assign(res, { score: R.kills, miss: R.miss, late: R.late, maxD: R.maxD,
@@ -644,6 +919,23 @@
 
   // ---------- кадр ----------
   let last = performance.now();
+  // Движение целей по паттернам с отскоком от границ зоны (в забеге и в живом предпросмотре конструктора).
+  function moveAll(list, h, dt, p, qx, qy, qv) {
+    for (const b of list) {
+      const dep = -b.z, c = CX;
+      c.dt = dt; c.p = p; c.hit = h === b; c.P.x = qx * dep; c.P.y = qy * dep; c.P.valid = qv; c.vc.x = qd.x * dep; c.vc.y = qd.y * dep;
+      const pid = b.pat || pat(), spd = b.spd != null ? b.spd : p.speed;
+      App.PAT.step[pid](b, c);
+      b.x += b.hx * spd * dt; b.y += b.hy * spd * dt;
+      if (b.free) continue;                 // улетающая цель Breakaway не отскакивает
+      const z = zoneLim(-b.z), bx = z.x, by = z.y;   // зона движения в градусах, не дальше стен
+      if (b.x > bx) { b.x = bx; if (b.hx > 0) b.hx = -b.hx; App.PAT.wall(b, pid, -1); }
+      if (b.x < -bx) { b.x = -bx; if (b.hx < 0) b.hx = -b.hx; App.PAT.wall(b, pid, 1); }
+      if (b.y > by) { b.y = by; if (b.hy > 0) b.hy = -b.hy; }
+      if (b.y < -by) { b.y = -by; if (b.hy < 0) b.hy = -b.hy; }
+    }
+  }
+
   function loop(now) {
     requestAnimationFrame(loop);
     const dt = Math.min(0.05, Math.max(0.0001, (now - last) / 1000)); last = now;
@@ -661,6 +953,7 @@
     prevQ.x = qx; prevQ.y = qy; prevQ.v = qv;
     const list = active(), p = R.p;
 
+    if (R.phase === 'idle' && R.previewLive) moveAll(list, null, dt, p, qx, qy, qv);
     if (R.phase === 'count') {
       R.cd -= dt;
       const sec = Math.ceil(R.cd);
@@ -668,21 +961,8 @@
       setT('cd', sec > 0 ? String(sec) : '');
       if (R.cd <= 0) { R.phase = 'run'; setT('cd', ''); App.sfx.tick(true); }
     } else if (R.phase === 'run') {
-      const h = shieldMode() ? hitBall(list, shRad) : hitBall(list);
-      const wall = C - p.rad - 0.3;
-      for (const b of clickMode() ? [] : list) {
-        const dep = -b.z, c = CX;
-        c.dt = dt; c.p = p; c.hit = h === b; c.P.x = qx * dep; c.P.y = qy * dep; c.P.valid = qv; c.vc.x = qd.x * dep; c.vc.y = qd.y * dep;
-        const pid = b.pat || pat(), spd = b.spd != null ? b.spd : p.speed;
-        App.PAT.step[pid](b, c);
-        b.x += b.hx * spd * dt; b.y += b.hy * spd * dt;
-        if (b.free) continue;                 // улетающая цель Breakaway не отскакивает
-        const z = zoneLim(-b.z), bx = Math.min(wall, z.x), by = Math.min(wall, z.y);   // зона движения в градусах
-        if (b.x > bx) { b.x = bx; if (b.hx > 0) b.hx = -b.hx; App.PAT.wall(b, pid, -1); }
-        if (b.x < -bx) { b.x = -bx; if (b.hx < 0) b.hx = -b.hx; App.PAT.wall(b, pid, 1); }
-        if (b.y > by) { b.y = by; if (b.hy > 0) b.hy = -b.hy; }
-        if (b.y < -by) { b.y = -by; if (b.hy < 0) b.hy = -b.hy; }
-      }
+      const h = shieldMode() ? hitBall(list, shRad) : customMode() ? hitBall(list, cuRad) : hitBall(list);
+      moveAll(clickMode() ? [] : list, h, dt, p, qx, qy, qv);
       if (h) R.onT += dt;
       if (learnMode() && qv) learnSample(qx * p.dist, qy * p.dist, dt);
       if (corridor()) {
@@ -701,7 +981,7 @@
           if (b.st === 'active') {
             if (b === h) { b.sh -= dt / p.shieldT; b.since = 0; }
             else { b.since += dt; if (b.since > 0.25) b.sh = Math.min(1, b.sh + dt); }   // щит регенерирует
-            if (b.sh <= 0) { b.st = 'exposed'; b.win = p.window; flash(b, 0x4aa8ff); App.sfx.shieldBreak(posOf(b)); }
+            if (b.sh <= 0) { b.st = 'exposed'; b.win = p.window; flash(b, HEX.shield); App.sfx.shieldBreak(posOf(b)); }
           } else if (b.st === 'exposed') {
             b.win -= dt;
             if (b.win <= 0) tapFail(b, 'late');
@@ -711,14 +991,16 @@
       if (scatterMode()) scatterTick(dt, h);
       if (breakMode()) breakTick(dt, h);
       if (pickMode()) pickTick(dt);
+      if (customMode()) customTick(dt, h);
       // Плавное отдаление/приближение: оба шара едут к текущей дистанции, а не прыгают.
-      if (multi()) { const k = 1 - Math.exp(-dt * 2.5); for (const b of list) b.z += (-R.D - b.z) * k; }
+      if (multi() || customMode()) { const k = 1 - Math.exp(-dt * 2.5); for (const b of list) b.z += (-R.D - b.z) * k; }
       // Звук трекинга
       if (shieldMode()) App.sfx.track(!!h && h.st === 'active', h && h.st === 'active' ? 1 - h.sh : 0);
       else if (corridor()) App.sfx.track(!!h, h ? 1 - h.hp : 0);
       else if (scatterMode()) App.sfx.track(h === balls[0] && balls[0].live, 1 - balls[0].hp);
       else if (breakMode()) App.sfx.track(p.method === 'track' && h === balls[1] && balls[1].live, 1 - balls[1].hp);
       else if (clickMode()) App.sfx.track(false);
+      else if (customMode()) { const tr = h && h.st !== 'inert' && (h.shOn ? R.p.shType === 'track' : R.p.type === 'track'); App.sfx.track(!!tr, tr ? (h.shOn ? 1 - h.sh : R.p.inf ? 0.25 : 1 - h.hp) : 0); }
       else App.sfx.track(!!h, 0.25);
       const before = Math.ceil(st.dur - R.runT);
       R.runT += dt;
@@ -730,46 +1012,64 @@
     if (R.phase === 'count') App.sfx.track(false);
 
     // отрисовка шаров
-    const h2 = shieldMode() ? hitBall(list, shRad) : hitBall(list), a = 1 - Math.exp(-dt / 0.04);
+    const h2 = shieldMode() ? hitBall(list, shRad) : customMode() ? hitBall(list, cuRad) : hitBall(list), a = 1 - Math.exp(-dt / 0.04);
     for (const b of balls) {
       const vis = list.includes(b);
-      b.mesh.visible = vis; b.bar.visible = vis && (corridor() || (shieldMode() && b.st !== 'inert') || (scatterMode() && b.role === 'big') || (breakMode() && b.role === 'fly') || (pickMode() && b.col === 'blue'));
-      b.shield.visible = vis && shieldMode() && b.st === 'active';
+      b.mesh.visible = vis; b.bar.visible = vis && (corridor() || (shieldMode() && b.st !== 'inert') || (scatterMode() && b.role === 'big') || (breakMode() && b.role === 'fly') || (pickMode() && b.role === 'pick') ||
+        (customMode() && b.st !== 'inert' && (b.shOn || b.win > 0 || (!p.inf && (p.type === 'track' || p.taps > 1)))));
+      b.shield.visible = vis && ((shieldMode() && b.st === 'active') || (customMode() && b.shOn));
       if (!vis) continue;
       if (shieldMode()) {
-        if (b.st === 'inert') { tmpC.copy(cDim); tmpE.copy(eDim); }
-        else if (b.st === 'exposed') { const pulse = 0.5 + 0.5 * Math.sin(now / 45); tmpC.copy(cGold); tmpE.copy(eGold).multiplyScalar(0.6 + 0.8 * pulse); }
-        else { tmpC.copy(cOff); tmpE.copy(eOff); }
+        if (b.st === 'inert') { tmpC.copy(COL.inert); tmpE.copy(EMI.inert); }
+        else if (b.st === 'exposed') { const pulse = 0.5 + 0.5 * Math.sin(now / 45); tmpC.copy(COL.tap); tmpE.copy(EMI.tap).multiplyScalar(0.6 + 0.8 * pulse); }
+        else { tmpC.copy(COL.base); tmpE.copy(EMI.base); }
+      } else if (customMode()) {
+        if (b.st === 'inert') { tmpC.copy(COL.inert); tmpE.copy(EMI.inert); }
+        else if (b.shOn) { tmpC.copy(COL.base); tmpE.copy(EMI.base); }
+        else if (p.type === 'tap') {
+          tmpC.copy(COL.tap); tmpE.copy(EMI.tap);
+          if (b.win > 0) tmpE.multiplyScalar(0.6 + 0.8 * (0.5 + 0.5 * Math.sin(now / 45)));
+          if (h2 === b) tmpE.multiplyScalar(1.8);
+        } else { tmpC.copy(h2 === b ? COL.on : COL.base); tmpE.copy(h2 === b ? EMI.on : EMI.base); }
+        if (p.life > 0 && !p.inf && b.st !== 'inert') { const fd = Math.min(1.5, p.life / 2), f = Math.max(0, Math.min(1, (b.age - (p.life - fd)) / fd)); tmpC.lerp(COL.inert, f); tmpE.lerp(EMI.inert, f); }
       } else if (pickMode() && b.col) {
-        tmpC.copy(b.col === 'blue' ? cBlue : cOff); tmpE.copy(b.col === 'blue' ? eBlue : eOff);
+        const k = b.col === 'a' ? 'pickA' : 'pickB';
+        tmpC.copy(COL[k]); tmpE.copy(EMI[k]);
         if (h2 === b) tmpE.multiplyScalar(2.2);           // подсветка под прицелом, цвет не меняется
       } else if ((scatterMode() && b.role === 'small') || (breakMode() && b.role === 'fly' && p.method === 'tap')) {
-        tmpC.copy(cGold); tmpE.copy(eGold); if (h2 === b) tmpE.multiplyScalar(1.8);
-      } else { tmpC.copy(h2 === b ? cOn : cOff); tmpE.copy(h2 === b ? eOn : eOff); }
+        tmpC.copy(COL.tap); tmpE.copy(EMI.tap); if (h2 === b) tmpE.multiplyScalar(1.8);
+      } else { tmpC.copy(h2 === b ? COL.on : COL.base); tmpE.copy(h2 === b ? EMI.on : EMI.base); }
       if (corridor() && p.timeout > 0) {        // гаснет перед таймаутом, чтобы было видно, почему исчезнет
         const f = Math.max(0, Math.min(1, (b.age - (p.timeout - 1.5)) / 1.5));
-        tmpC.lerp(cDim, f); tmpE.lerp(eDim, f);
+        tmpC.lerp(COL.inert, f); tmpE.lerp(EMI.inert, f);
       }
       b.mat.color.lerp(tmpC, a); b.mat.emissive.lerp(tmpE, a);
       b.mesh.position.set(b.x, b.y, b.z); b.mesh.scale.setScalar(b.r || p.rad);
       if (b.bar.visible && (scatterMode() || breakMode() || pickMode())) {
         const r = b.r || p.rad, tap = (breakMode() && p.method === 'tap') || pickMode();
         const v = Math.max(0.001, pickMode() ? 1 - b.age / R.win : tap ? 1 - b.age / p.life : b.hp);
-        b.fg.material.color.setHex(tap ? 0xffd166 : 0x2ee6d6);
+        b.fg.material.color.setHex(tap ? HEX.tap : 0x2ee6d6);
         b.bar.position.set(b.x, b.y + r * 1.6, b.z); b.bar.quaternion.copy(camera.quaternion); b.bar.scale.setScalar(Math.max(r, 0.3) * 1.8);
         b.fg.scale.x = v; b.fg.position.x = -(1 - v) / 2;
       }
       if (shieldMode() && b.st !== 'inert') {
         const v = Math.max(0.001, b.st === 'active' ? b.sh : b.win / p.window);
-        b.fg.material.color.setHex(b.st === 'active' ? 0x4aa8ff : 0xffd166);
+        b.fg.material.color.setHex(b.st === 'active' ? HEX.shield : HEX.tap);
         b.bar.position.set(b.x, b.y + p.rad * (b.st === 'active' ? SHR + 0.4 : 1.6), b.z); b.bar.quaternion.copy(camera.quaternion); b.bar.scale.setScalar(p.rad * 1.8);
+        b.fg.scale.x = v; b.fg.position.x = -(1 - v) / 2;
+      }
+      if (customMode() && b.bar.visible) {
+        const tap = b.win > 0 || (!b.shOn && p.type === 'tap');
+        const v = Math.max(0.001, b.shOn ? b.sh : b.win > 0 ? b.win / p.window : b.hp);
+        b.fg.material.color.setHex(b.shOn ? HEX.shield : tap ? HEX.tap : 0x2ee6d6);
+        b.bar.position.set(b.x, b.y + p.rad * (b.shOn ? SHR + 0.4 : 1.6), b.z); b.bar.quaternion.copy(camera.quaternion); b.bar.scale.setScalar(Math.max(p.rad, 0.3) * 1.8);
         b.fg.scale.x = v; b.fg.position.x = -(1 - v) / 2;
       }
       if (b.shield.visible) {
         const tracked = h2 === b, wob = tracked ? 1 + 0.04 * Math.sin(now / 30) : 1;
         b.shield.position.set(b.x, b.y, b.z); b.shield.scale.setScalar(p.rad * SHR * wob);
         b.shMat.opacity = 0.12 + 0.38 * b.sh;
-        b.shMat.emissive.setHex(tracked ? 0x3b8cff : 0x1d5fbf);
+        b.shMat.color.copy(COL.shield); b.shMat.emissive.copy(EMI.shield).multiplyScalar(tracked ? 2.2 : 1.4);
       }
       if (corridor()) {
         const hp = Math.max(0.001, b.hp);
@@ -788,10 +1088,22 @@
     if (R.phase === 'run' || R.phase === 'count' || R.phase === 'paused') {
       if (!learnMode()) { setT('hflick', ''); if (hfColor) { hfColor = ''; $('hflick').style.color = ''; } }
       const acc = R.runT > 0 ? R.onT / R.runT * 100 : 0;
-      setT('hname', R.sc.name + ' · ' + (App.LEVELS.find(l => l.id === R.lvl) || App.presetOf(R.sc.id, R.lvl) || { name: '' }).name);
+      setT('hname', R.sc.custom ? R.sc.name : R.sc.name + ' · ' + (App.LEVELS.find(l => l.id === R.lvl) || App.presetOf(R.sc.id, R.lvl) || { name: '' }).name);
       if (shieldMode()) { setT('hscore', R.kills + ' тап.'); setT('hextra', `${+R.D.toFixed(1)} м · промахи ${R.miss} · поздно ${R.late}`); }
       else if (corridor()) { setT('hscore', R.kills + ' уб.'); setT('hextra', `${+R.D.toFixed(1)} м · на цели ${acc.toFixed(1)}%`); }
-      else if (pickMode()) { setT('hscore', R.kills + ' уб.'); setT('hextra', `окно ${Math.round(pickWin() * 1000)} мс · красных ${R.bad} · промахи ${R.miss} · поздно ${R.late}`); }
+      else if (pickMode()) { setT('hscore', R.kills + ' уб.'); setT('hextra', `окно ${Math.round(pickWin() * 1000)} мс · не тот цвет ${R.bad} · промахи ${R.miss} · поздно ${R.late}`); }
+      else if (customMode()) {
+        setT('hscore', p.inf ? acc.toFixed(1) + '%' : String(cuScore()).replace('.', ',') + App.CREATOR.unit(p));
+        const bits = [];
+        if (p.progDist) bits.push(`${+R.D.toFixed(1)} м`);
+        if (p.progShrink) bits.push(`⌀ ${+(p.rad * 2).toFixed(2)} м`);
+        if (p.progSpeed && p.move !== 'static') bits.push(`${+p.speed.toFixed(1)} м/с`);
+        if (!p.inf) bits.push(`убито ${R.kills}`);
+        if (App.CREATOR.hasTap(p)) bits.push(`промахи ${R.miss}`);
+        if (R.lost) bits.push(`упущено ${R.lost}`);
+        if (p.inf || !App.CREATOR.hasTap(p)) bits.push(`на цели ${acc.toFixed(1)}%`);
+        setT('hextra', bits.join(' · '));
+      }
       else if (scatterMode()) { setT('hscore', R.taps + ' тап.'); setT('hextra', `больших ${R.kills} · промахи ${R.miss} · упущено ${R.lost}`); }
       else if (breakMode()) { setT('hscore', R.kills + ' уб.'); setT('hextra', `сложность ${R.k} (макс ${R.maxK}) · промахи ${R.miss} · поздно ${R.late}`); }
       else if (clickMode()) { const t = R.kills + R.miss; setT('hflick', learnMode() ? LR.msg : ''); if (hfColor !== LR.color) { hfColor = LR.color; $('hflick').style.color = LR.color || ''; } setT('hscore', R.pts + ' оч.'); setT('hextra', `точность ${t ? (R.kills / t * 100).toFixed(1) : '—'}% · промахи ${R.miss}`); }
@@ -815,14 +1127,25 @@
   let fpsN = 0, fpsWorst = 0, fpsT0 = performance.now(), last0 = performance.now();
 
   App.game = {
-    start(sc, lvl) { setup(sc, lvl); lock(); },
+    start(sc, lvl) { if (viewShift) { viewShift = 0; applyView(); } setup(sc, lvl); lock(); },
     resume() { if (R.phase === 'paused') lock(); },
     restart() { if (R.phase === 'paused') { setup(R.sc, R.lvl); R.phase = 'paused'; lock(); } },
     quit() { if (R.phase === 'paused') { R.phase = 'idle'; App.ui.show(null); } },
     end() { if (R.phase === 'paused') { finish(); R.phase = 'idle'; App.ui.show(R.result); } },
     setBest(t) { R.bestText = t; },
     setRank(d) { R.rankDur = d; },
-    preview(sc, lvl) { if (R.phase === 'idle') setup(sc, lvl); },
+    // opts: { live: шары двигаются, zone: показать зону и узлы сетки, shift: ширина панели справа, px }
+    preview(sc, lvl, opts) {
+      if (R.phase !== 'idle') return;
+      opts = opts || {};
+      if ((opts.shift || 0) !== viewShift) { viewShift = opts.shift || 0; applyView(); }
+      setup(sc, lvl);
+      R.previewLive = !!opts.live;
+      if (opts.zone && customMode()) { buildZoneViz(cuNodes()); zoneViz.visible = true; }
+    },
+    applyVideo,
+    msaa: AA,
+    applyColors,
     isRunning: () => R.phase === 'run' || R.phase === 'count'
   };
   applyView();

@@ -10,6 +10,10 @@ window.App = window.App || {};
     sel: { scen: 'p-hybrid', level: 'normal' },
     presets: {},                                      // сохранённые режимы игрока по сценариям
     durBy: {},                                        // выбранное время забега: ключ «сценарий:уровень»
+    theme: 'system',                                  // system | dark | gray | light
+    colors: {},                                       // свои цвета шаров (ключи App.BALL_COLORS)
+    custom: [],                                       // сценарии из конструктора: [{ id, name, params, dur }]
+    video: { grid: 'tex', gridA: 0.7, aa: true, scale: 1, aniso: 8 },   // сетка, её яркость, MSAA, масштаб рендера, анизотропия
     runs: []                                          // история забегов
   };
   const clone = o => JSON.parse(JSON.stringify(o));
@@ -22,7 +26,9 @@ window.App = window.App || {};
     s.mouse = Object.assign({}, DEF.mouse, s.mouse);
     s.xh = Object.assign({}, DEF.xh, s.xh);
     s.sel = Object.assign({}, DEF.sel, s.sel);
+    s.video = Object.assign({}, DEF.video, s.video);
     if (!Array.isArray(s.runs)) s.runs = [];
+    if (!Array.isArray(s.custom)) s.custom = [];
     return s;
   }
 

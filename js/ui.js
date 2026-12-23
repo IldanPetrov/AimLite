@@ -5,22 +5,27 @@
   const num = v => String(+(+v).toFixed(2)).replace('.', ',');
   let tab = 'play', lastRes = null, resetArm = false;
 
-  const scen = () => App.SCENARIOS.find(s => s.id === st.sel.scen) || App.SCENARIOS[0];
+  const scen = () => App.findScenario(st.sel.scen) || App.SCENARIOS[0];
+  const CR = App.CREATOR;
+  const customOf = id => (st.custom || []).find(c => c.id === id) || null;
   const lvlName = id => {
     const l = App.LEVELS.find(x => x.id === id); if (l) return l.name;
     for (const sid in (st.presets || {})) { const p = App.presetOf(sid, id); if (p) return p.name; }
     return id;
   };
   const presetsOf = sid => (st.presets[sid] = st.presets[sid] || []);
-  const levelsOf = sc => App.LEVELS.map(l => ({ id: l.id, name: l.name, std: true })).concat(presetsOf(sc.id).map(p => ({ id: p.id, name: p.name, std: false })));
-  const rankDur = (sc, lv) => { const p = App.presetOf(sc.id, lv); return p ? p.dur : 60; };
+  const levelsOf = sc => sc.custom ? [{ id: 'normal', name: '—', std: true }] : App.LEVELS.map(l => ({ id: l.id, name: l.name, std: true })).concat(presetsOf(sc.id).map(p => ({ id: p.id, name: p.name, std: false })));
+  const rankDur = (sc, lv) => { if (sc.custom) { const c = customOf(sc.id); return c ? c.dur : 60; } const p = App.presetOf(sc.id, lv); return p ? p.dur : 60; };
+  const lvlPart = (sc, l) => sc.custom ? '' : ` (${esc(lvlName(l))})`;
   const durLabel = v => v === 0 ? 'без ограничения' : v % 60 === 0 ? `${v / 60} мин` : `${v} с`;
   const ICON_EDIT = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/></svg>';
   const ICON_DEL = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>';
   let editor = null, confirmBox = null;   // editor: { id|null, name, params, dur, learn }
+  let creator = null, shareCode = null;  // creator: { id|null, name, params, dur }
   const runsOf = (sid, l) => st.runs.filter(r => r.s === sid && (!l || r.l === l));
-  const unit = sc => ({ corridor: ' уб.', shield: ' тап.', click: ' оч.', learn: ' оч.', pick: ' уб.', scatter: ' тап.', breakaway: ' уб.' }[sc.kind] || '%');
-  const fmt = (sc, r) => sc.kind === 'single' ? `${num(r.score)}%` : `${r.score}${unit(sc)}`;
+  const unit = sc => sc.custom ? CR.unit(sc.common) : ({ corridor: ' уб.', shield: ' тап.', click: ' оч.', learn: ' оч.', pick: ' уб.', scatter: ' тап.', breakaway: ' уб.' }[sc.kind] || '%');
+  const pctKind = sc => sc.kind === 'single' || (sc.custom && sc.common.inf);
+  const fmt = (sc, r) => pctKind(sc) ? `${num(r.score)}%` : `${num(r.score)}${unit(sc)}`;
   const bestOf = rs => rs.length ? rs.reduce((a, b) => (b.score > a.score ? b : a)) : null;
   const when = t => new Date(t).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
@@ -29,7 +34,7 @@
     if (v.length < 2) return '';
     const mn = Math.min(...v), mx = Math.max(...v), rg = mx - mn || 1;
     const pts = v.map((y, i) => `${(i / (v.length - 1) * 100).toFixed(2)},${(27 - (y - mn) / rg * 24).toFixed(2)}`).join(' ');
-    return `<svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-label="Динамика результатов"><polyline points="${pts}" fill="none" stroke="#2ee6d6" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+    return `<svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-label="Динамика результатов"><polyline points="${pts}" fill="none" style="stroke:var(--teal)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
       <p class="note">Последние ${v.length} забегов: от ${num(mn)} до ${num(mx)}</p>`;
   }
 
@@ -37,7 +42,7 @@
   function drawChart(el, tl, sc) {
     if (!el || !tl || tl.length < 2) return;
     const W = el.clientWidth || 600, H = 200, L = 40, Rr = 44, T = 12, B = 26;
-    const tMax = tl[tl.length - 1][0] || 1, single = sc.kind === 'single';
+    const tMax = tl[tl.length - 1][0] || 1, single = pctKind(sc);
     const sv = tl.map(r => r[1]), sMin = Math.min(0, ...sv), sMax = Math.max(1, ...sv);
     const X = t => L + (t / tMax) * (W - L - Rr);
     const YS = v => T + (1 - (v - sMin) / (sMax - sMin)) * (H - T - B);
@@ -45,17 +50,17 @@
     let g = '';
     for (let i = 0; i <= 4; i++) {
       const y = T + i * (H - T - B) / 4;
-      g += `<line x1="${L}" x2="${W - Rr}" y1="${y}" y2="${y}" stroke="#222a3a"/>`;
-      if (!single) g += `<text x="${L - 6}" y="${y + 4}" text-anchor="end" fill="#2ee6d6" font-size="11">${num(sMax - i * (sMax - sMin) / 4)}</text>`;
-      g += `<text x="${W - Rr + 6}" y="${y + 4}" fill="#8fa8ff" font-size="11">${100 - i * 25}%</text>`;
+      g += `<line x1="${L}" x2="${W - Rr}" y1="${y}" y2="${y}" style="stroke:var(--line)"/>`;
+      if (!single) g += `<text x="${L - 6}" y="${y + 4}" text-anchor="end" style="fill:var(--teal)" font-size="11">${num(sMax - i * (sMax - sMin) / 4)}</text>`;
+      g += `<text x="${W - Rr + 6}" y="${y + 4}" style="fill:var(--accent2)" font-size="11">${100 - i * 25}%</text>`;
     }
-    for (let t = 0; t <= tMax + 1e-6; t += tMax > 90 ? 20 : 10) g += `<text x="${X(t)}" y="${H - 8}" text-anchor="middle" fill="#9aa3b5" font-size="11">${Math.round(t)} с</text>`;
+    for (let t = 0; t <= tMax + 1e-6; t += tMax > 90 ? 20 : 10) g += `<text x="${X(t)}" y="${H - 8}" text-anchor="middle" style="fill:var(--mute)" font-size="11">${Math.round(t)} с</text>`;
     const path = (pts) => pts.length ? `M${pts.map(([x, y]) => x.toFixed(1) + ',' + y.toFixed(1)).join('L')}` : '';
     const acc = tl.filter(r => r[2] != null).map(r => [X(r[0]), YA(r[2])]);
     const sc2 = tl.map(r => [X(r[0]), YS(r[1])]);
     el.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${g}
-      <path d="${path(acc)}" fill="none" stroke="#5b8cff" stroke-width="2"/>
-      ${single ? '' : `<path d="${path(sc2)}" fill="none" stroke="#2ee6d6" stroke-width="2.5"/>`}</svg>`;
+      <path d="${path(acc)}" fill="none" style="stroke:var(--acc)" stroke-width="2"/>
+      ${single ? '' : `<path d="${path(sc2)}" fill="none" style="stroke:var(--teal)" stroke-width="2.5"/>`}</svg>`;
   }
 
   // ---------- Сценарии ----------
@@ -80,10 +85,18 @@
         <span class="k">${sc.kind === 'single' ? '1' : sc.targets || 2}</span><span>${esc(sc.name)}</span>
         <span class="bs">${b ? fmt(sc, b) : ''}</span></button>`;
     });
+    const mine = CR.list();
+    html += `<div class="grp">Мои сценарии</div>`;
+    mine.forEach(sc => {
+      const b = bestOf(runsOf(sc.id));
+      html += `<button class="item scen${sc.id === st.sel.scen && !creator ? ' on' : ''}" data-scen="${sc.id}"><span class="k">${sc.targets}</span><span>${esc(sc.name)}</span><span class="bs">${b ? fmt(sc, b) : ''}</span></button>`;
+    });
+    html += `<button class="item add${creator && !creator.id ? ' on' : ''}" data-cnew="1">+ Создать сценарий</button>`;
     $('scen-list').innerHTML = html;
   }
 
   function paramSummary(sc, p) {
+    if (sc.custom) return CR.describe(p);
     if (sc.kind === 'scatter') return [`большой ${num(p.rad)} м, ${num(p.speed)} м/с, ${num(p.ttk)} с трекинга`, `маленькие ${num(p.smallRad)} м, ${num(p.smallSpeed)} м/с, ${num(p.smallLife)} с на тап`, `зона ${num(p.zoneW)}×${num(p.zoneH)}°`, `дистанция ${num(p.dist)} м`].join(' · ');
     if (sc.kind === 'breakaway') return [`радиус ${num(p.rad)} м`, `скорость ${num(p.speed)} м/с`, p.method === 'track' ? `${num(p.ttk)} с трекинга` : 'один клик', `живёт ${num(p.life)} с`, `усложнение: ${p.adapt === 'speed' ? 'скорость' : 'размер'}`, `зона ${num(p.zoneW)}×${num(p.zoneH)}°`, `дистанция ${num(p.dist)} м`].join(' · ');
     if (sc.kind === 'pick') return [`радиус ${num(p.rad)} м`, `время на выбор ${num(p.window)} с → ×${num(p.winStep)} за успех, не меньше ${num(p.winMin)} с`, `зона ${num(p.zoneW)}×${num(p.zoneH)}°`, `дистанция ${num(p.dist)} м`].join(' · ');
@@ -102,22 +115,25 @@
   }
 
   function renderDetail() {
+    sideMode(!!creator);
+    if (creator) { $('scen-detail').innerHTML = creatorHtml(); creatorPreview(); return; }
     const sc = scen(), lv = st.sel.level, p = App.scenParams(sc, lv);
     const rs = runsOf(sc.id, lv), b = bestOf(rs);
     let html = '';
     if (lastRes && lastRes.s === sc.id) {
       const r = lastRes;
       html += recBanner(sc, r);
-      html += `<div class="res">${r.ranked === false ? 'Тренировка без записи' : 'Последний забег'} (${esc(lvlName(r.l))}): <b>${fmt(sc, r)}</b>` +
+      html += `<div class="res">${r.ranked === false ? 'Тренировка без записи' : 'Последний забег'}${lvlPart(sc, r.l)}: <b>${fmt(sc, r)}</b>` +
+        (sc.custom ? customResult(sc, r) : '') +
         (sc.kind === 'corridor' ? ` · упущено ${r.lost} · дальше всего ${num(r.maxD)} м · на цели ${num(r.acc)}%` : '') +
         (sc.kind === 'shield' ? ` · промахов ${r.miss} · поздно ${r.late} · реакция ${r.react ? r.react + ' мс' : '—'} · дальше всего ${num(r.maxD)} м` : '') +
         (sc.kind === 'learn' && r.lrn ? learnSummary(r) : '') +
-        (sc.kind === 'pick' ? ` · красных ${r.bad} · промахов ${r.miss} · поздно ${r.late} · успешных ${num(r.acc)}% · реакция ${r.react ? r.react + ' мс' : '—'} · самое короткое окно ${r.minWin ? r.minWin + ' мс' : '—'}` : '') +
+        (sc.kind === 'pick' ? ` · не тот цвет ${r.bad} · промахов ${r.miss} · поздно ${r.late} · успешных ${num(r.acc)}% · реакция ${r.react ? r.react + ' мс' : '—'} · самое короткое окно ${r.minWin ? r.minWin + ' мс' : '—'}` : '') +
         (sc.kind === 'scatter' ? ` · больших ${r.big} · промахов ${r.miss} · упущено ${r.lost} · точность ${num(r.acc)}%` : '') +
         (sc.kind === 'breakaway' ? ` · макс. сложность ${r.maxK} · промахов ${r.miss} · поздно ${r.late} · успешных ${num(r.acc)}%` : '') +
         (sc.kind === 'click' || sc.kind === 'learn' ? ` · попаданий ${r.hits} · промахов ${r.miss} · точность ${num(r.acc)}% · ${num(r.kps)} уб./с` : '') +
 
-        (r.tl && r.tl.length > 1 ? `<div class="chart" id="res-chart"></div><div class="legend">${sc.kind === 'single' ? '' : '<span><i style="background:#2ee6d6"></i>очки</span>'}<span><i style="background:#5b8cff"></i>${sc.kind === 'single' ? 'на цели' : 'точность'}, %</span></div>` : '') +
+        (r.tl && r.tl.length > 1 ? `<div class="chart" id="res-chart"></div><div class="legend">${pctKind(sc) ? '' : '<span><i style="background:var(--teal)"></i>очки</span>'}<span><i style="background:var(--acc)"></i>${pctKind(sc) || (sc.custom && !CR.hasTap(sc.common)) ? 'на цели' : 'точность'}, %</span></div>` : '') +
         `</div>`;
     }
     if (sc.pack) {
@@ -126,7 +142,9 @@
       html += `<p class="desc" style="margin-top:10px">${esc(sc.desc)}</p><h3>Уровень</h3>`;
     } else html += `<h2>${esc(sc.name)}</h2><p class="desc">${esc(sc.desc)}</p>`;
     const pr = App.presetOf(sc.id, lv);
-    html += `<div class="chips">${levelsOf(sc).map(l => `<button class="chip${l.id === lv ? ' on' : ''}${l.std ? '' : ' mine'}" data-level="${l.id}">${esc(l.name)}</button>` +
+    if (sc.custom) html += `<div class="chips"><button class="chip" data-cedit="${sc.id}">${ICON_EDIT}&nbsp;Изменить</button><button class="chip" data-cdup="${sc.id}">Копия</button><button class="chip" data-cshare="${sc.id}">Поделиться</button><button class="chip icon" data-cdel="${sc.id}" aria-label="Удалить сценарий">${ICON_DEL}</button></div>` +
+      (shareCode && shareCode.id === sc.id ? `<div class="card ed"><h3 style="margin-top:0">Код сценария</h3><textarea id="share-code" readonly>${esc(shareCode.code)}</textarea><div class="row" style="margin-top:8px"><button class="ghost" id="share-copy">Скопировать</button><span class="hint" id="share-ok"></span></div><p class="hint">Отправьте код другу: в AimLite он нажмёт «+ Создать сценарий» → «Вставить код».</p></div>` : '');
+    else html += `<div class="chips">${levelsOf(sc).map(l => `<button class="chip${l.id === lv ? ' on' : ''}${l.std ? '' : ' mine'}" data-level="${l.id}">${esc(l.name)}</button>` +
       (!l.std && l.id === lv ? `<button class="chip icon" data-pedit="${l.id}" aria-label="Изменить режим">${ICON_EDIT}</button><button class="chip icon" data-pdel="${l.id}" aria-label="Удалить режим">${ICON_DEL}</button>` : '')).join('')}
       <button class="chip add" data-pnew="1">+ Свой режим</button></div>`;
     if (confirmBox) html += confirmHtml();
@@ -139,15 +157,15 @@
       html += `<p class="unr">${d === rd && rd > 0 ? `${durLabel(rd)} идёт в рекорды и историю этого режима.` : `Без записи: итог и график покажутся в конце, но в рекорды пойдёт только ${rd > 0 ? durLabel(rd) : '—'}.`}</p>`;
       html += `<button class="go" id="start">Старт</button>`;
     }
-    html += `<h3>Уровень «${esc(lvlName(lv))}»</h3>`;
+    html += sc.custom ? `<h3>Результаты</h3>` : `<h3>Уровень «${esc(lvlName(lv))}»</h3>`;
     if (rs.length) {
       const last10 = rs.slice(-10), avg = last10.reduce((s, r) => s + r.score, 0) / last10.length;
       html += `<div class="kpis"><div class="kpi"><div class="v">${fmt(sc, b)}</div><div class="l">рекорд</div></div>
         <div class="kpi"><div class="v">${num(avg)}${unit(sc)}</div><div class="l">среднее за 10</div></div>
         <div class="kpi"><div class="v">${rs.length}</div><div class="l">забегов</div></div>` +
-        (sc.kind === 'corridor' || sc.kind === 'shield' ? `<div class="kpi"><div class="v">${num(Math.max(...rs.map(r => r.maxD || 0)))} м</div><div class="l">дальше всего</div></div>` : '') +
-        `</div>${spark(rs)}<ul class="runs">${rs.slice(-5).reverse().map(r => `<li><span>${when(r.t)}</span><span>${fmt(sc, r)} · ${sc.kind === 'single' || sc.kind === 'corridor' ? 'на цели' : 'точность'} ${num(r.acc)}%</span></li>`).join('')}</ul>`;
-    } else html += `<p class="note">Пока нет забегов на этом уровне.</p>`;
+        (sc.kind === 'corridor' || sc.kind === 'shield' || (sc.custom && sc.common.progDist) ? `<div class="kpi"><div class="v">${num(Math.max(...rs.map(r => r.maxD || 0)))} м</div><div class="l">дальше всего</div></div>` : '') +
+        `</div>${spark(rs)}<ul class="runs">${rs.slice(-5).reverse().map(r => `<li><span>${when(r.t)}</span><span>${fmt(sc, r)} · ${sc.kind === 'single' || sc.kind === 'corridor' || (sc.custom && !CR.hasTap(sc.common)) ? 'на цели' : 'точность'} ${num(r.acc)}%</span></li>`).join('')}</ul>`;
+    } else html += `<p class="note">Пока нет забегов${sc.custom ? ' в этом сценарии' : ' на этом уровне'}.</p>`;
     $('scen-detail').innerHTML = html;
     if (lastRes && lastRes.s === sc.id) drawChart($('res-chart'), lastRes.tl, sc);
     App.game.preview(sc, lv);
@@ -223,15 +241,155 @@
     editor = null;
   }
 
+  // ---------- Конструктор сценариев ----------
+  function customResult(sc, r) {
+    const p = sc.common, bits = [];
+    if (!p.inf) bits.push(`убито ${r.kills}`);
+    if (CR.hasTap(p)) bits.push(`промахов ${r.miss}`, `точность ${num(r.acc)}%`); else bits.push(`на цели ${num(r.acc)}%`);
+    if (r.lost) bits.push(`упущено ${r.lost}`);
+    if (p.progDist) bits.push(`дальше всего ${num(r.maxD)} м`);
+    return ' · ' + bits.join(' · ');
+  }
+  function openCreator(id) {
+    const c = id ? customOf(id) : null;
+    creator = c ? { id: c.id, name: c.name, params: CR.sanitize(c.params), dur: c.dur, imp: '' }
+      : { id: null, name: `Мой сценарий ${(st.custom || []).length + 1}`, params: CR.sanitize({}), dur: 60, imp: '' };
+    confirmBox = null; shareCode = null; editor = null;
+  }
+  function sideMode(on) {
+    $('ui').classList.toggle('side', on); document.body.classList.toggle('creating', on);
+  }
+  function creatorPreview() {
+    if (!creator) return;
+    const sc = CR.toScenario({ id: 'c-preview', name: creator.name || 'Предпросмотр', params: creator.params, dur: creator.dur });
+    App.game.preview(sc, 'normal', { live: true, zone: true, shift: innerWidth > 780 ? $('ui').offsetWidth : 0 });
+  }
+  function readCreatorName() { const n = $('c-name'); if (n && creator) creator.name = n.value; }
+  function creatorHtml() {
+    const c = creator, p = c.params;
+    const numF = sec => CR.NUM.filter(q => q.sec === sec && (!q.show || q.show(p))).map(q =>
+      `<label>${q.label}<input type="number" data-cnum="${q.k}" min="${q.min}" max="${q.max}" step="${q.step}" value="${p[q.k]}"></label>`).join('');
+    const chip = (k, v, t, extra) => `<button class="chip${p[k] === v ? ' on' : ''}" data-cset="${k}:${v}"${extra || ''}>${t}</button>`;
+    const chk = (k, t, d) => `<label class="chk"><input type="checkbox" data-cbool="${k}"${p[k] ? ' checked' : ''}><span><b>${t}</b>${d ? `<br><span class="d">${d}</span>` : ''}</span></label>`;
+    let h = `<h2>${c.id ? 'Изменить сценарий' : 'Новый сценарий'}</h2>
+      <p class="legend-zone"><span><i style="background:rgba(255,59,77,.45)"></i>зона появления и движения</span>${p.gridOn ? '<span><i style="background:#fff;border:1px solid var(--line)"></i>узлы сетки</span>' : ''}${p.progDist ? '<span><i style="border:1px solid rgba(255,59,77,.6)"></i>предел отдаления</span>' : ''}</p>`;
+    if (confirmBox) h += confirmHtml();
+    if (!c.id) h += `<h3>Начать с шаблона</h3><div class="chips">${CR.TEMPLATES.map((t, i) => `<button class="chip" data-ctpl="${i}" title="${esc(t.d)}">${esc(t.name)}</button>`).join('')}</div>
+      <p class="hint">Шаблон заполняет параметры, дальше всё можно поменять.</p>
+      <h3>Или вставить код сценария</h3><textarea id="c-import" placeholder="AIMLITE1:…">${esc(c.imp || '')}</textarea>
+      <div class="row" style="margin-top:8px"><button class="ghost" id="c-import-go">Загрузить из кода</button><span class="hint" id="c-import-msg"></span></div>`;
+    h += `<div class="sec"><div class="fields" style="margin-top:12px"><label>Название<input type="text" id="c-name" maxlength="40" value="${esc(c.name)}"></label></div></div>`;
+    h += `<div class="sec"><h3>Карта</h3><div class="mapgrid">${CR.MAPS.map(m => `<button class="chip${p.map === m.id ? ' on' : ''}" data-cset="map:${m.id}"><b>${m.name}</b><small>${m.desc}</small></button>`).join('')}</div>
+      <div class="fields" style="margin-top:10px">${numF('map')}</div>${CR.mapOf(p.map).back ? '' : '<p class="hint">Дальней стены нет — цели можно отодвигать до 190 м.</p>'}</div>`;
+    h += `<div class="sec"><h3>Цели</h3><div class="fields">${numF('tg')}</div>
+      ${p.count > 1 ? `<div class="lgrid" style="margin-top:10px">${chk('oneActive', 'Активна одна цель', 'Остальные серые и неуязвимы; после убийства активной становится другая — как в Switch Track.')}</div>` : ''}</div>`;
+    h += `<div class="sec"><h3>Сетка появления</h3><div class="lgrid">${chk('gridOn', 'Появляться только в узлах сетки', 'Зона делится на столбцы × строки, цели встают в центры клеток (свободные, не туда же, где только что была цель).')}</div>
+      ${p.gridOn ? `<div class="fields" style="margin-top:10px">${numF('grid')}</div>${p.count > p.gridCols * p.gridRows ? '<p class="hint">Узлов меньше, чем шаров: часть шаров встанет в занятые узлы.</p>' : ''}` : ''}</div>`;
+    h += `<div class="sec"><h3>Движение</h3><div class="chips">${CR.MOVES.map(([v, t]) => chip('move', v, t)).join('')}</div>
+      <div class="fields" style="margin-top:10px">${numF('mv')}</div><p class="hint">Зона в градусах: на любой дистанции она одинаковая для глаза и руки. В ней цели появляются и двигаются.</p></div>`;
+    h += `<div class="sec"><h3>Шар</h3><div class="chips">${chip('type', 'track', 'Трекинг')}${chip('type', 'tap', 'Тап')}</div>
+      <div class="lgrid" style="margin-top:10px">${p.type === 'track' ? chk('inf', 'Бесконечное HP', 'Убить нельзя, счёт — доля времени на цели.') : ''}${p.inf ? '' : chk('regen', 'Реген HP', 'Если цель не трогать, HP восстанавливается.')}</div>
+      <div class="fields" style="margin-top:10px">${numF('hp')}</div></div>`;
+    const shv = p.shield ? p.shType : 'none';
+    if (!p.inf) h += `<div class="sec"><h3>Щит</h3><div class="chips">${[['none', 'Без щита'], ['track', 'Снимается трекингом'], ['tap', 'Снимается тапами']].map(([v, t]) => `<button class="chip${shv === v ? ' on' : ''}" data-cshield="${v}">${t}</button>`).join('')}</div>
+      <p class="hint">Щит — сфера вокруг шара: пока она есть, по ядру урон не проходит.</p>
+      ${p.shield ? `<div class="lgrid" style="margin-top:10px">${chk('shRegen', 'Реген щита', 'Повреждённый щит восстанавливается; снятый — отрастает заново, если ядро не трогать (когда нет окна на добивание).')}</div>
+      <div class="fields" style="margin-top:10px">${numF('sh')}</div>` : ''}</div>`;
+    h += `<div class="sec"><h3>Правила</h3><div class="fields">${numF('rl')}</div>
+      ${CR.hasTap(p) ? `<div class="lgrid" style="margin-top:10px">${chk('missBreak', 'Промах ломает ближайший шар', 'Как в Bardoz: при промахе исчезает цель, ближайшая к прицелу, и считается упущенной.')}</div>` : ''}</div>`;
+    if (!p.inf) h += `<div class="sec"><h3>Прогрессия при хорошей игре</h3><p class="hint" style="margin-top:0">Каждое убийство — шаг вперёд, упущенная цель — шаг назад. Можно включать вместе.</p>
+      <div class="lgrid" style="margin-top:10px">${chk('progDist', 'Отдалять', 'Цели плавно уезжают дальше.')}${chk('progShrink', 'Уменьшать', 'Радиус шаров уменьшается.')}${p.move !== 'static' ? chk('progSpeed', 'Ускорять', 'Шары двигаются быстрее.') : ''}</div>
+      <div class="fields" style="margin-top:10px">${numF('pg')}</div></div>`;
+    h += `<div class="sec">
+      <h3>Длительность для рейтинга</h3><div class="chips">${DURS.filter(([v]) => v > 0).map(([v, t]) => `<button class="chip${c.dur === v ? ' on' : ''}" data-cdur="${v}">${t}</button>`).join('')}</div></div>`;
+    h += `<p class="sum" id="c-sum">${esc(CR.describe(p))}</p>
+      <p class="unr">${c.id ? 'Если поменять параметры или длительность, статистика сценария обнулится. Переименование её сохраняет.' : 'Сценарий появится в списке «Мои сценарии» со своими рекордами и историей.'}</p>
+      <div class="pbtns" style="justify-content:flex-start;margin-top:12px"><button class="go" id="c-save" style="margin-top:0">Сохранить</button><button class="ghost" id="c-cancel">Отмена</button></div>`;
+    return h;
+  }
+  const sameParams = (a, b) => JSON.stringify(CR.sanitize(a)) === JSON.stringify(CR.sanitize(b));
+  function saveCreator(force) {
+    readCreatorName();
+    const c = creator, name = (c.name || '').trim() || 'Мой сценарий', params = CR.sanitize(c.params);
+    st.custom = st.custom || [];
+    if (!c.id) {
+      const id = 'c-' + Date.now().toString(36);
+      st.custom.push({ id, name, params, dur: c.dur });
+      st.sel.scen = id; st.sel.level = 'normal';
+    } else {
+      const cur = customOf(c.id), changed = !sameParams(cur.params, params) || cur.dur !== c.dur, n = runsOf(c.id).length;
+      if (changed && n && !force) { confirmBox = { text: `Параметры изменились — ${n} забегов этого сценария будут удалены, чтобы рекорды были честными. Сохранить?`, yes: 'Да, сохранить', act: () => saveCreator(true) }; return; }
+      if (changed) st.runs = st.runs.filter(r => r.s !== c.id);
+      Object.assign(cur, { name, params, dur: c.dur });
+      st.sel.scen = c.id; st.sel.level = 'normal';
+    }
+    creator = null; confirmBox = null; App.save();
+  }
+  function handleCreatorClick(t) {
+    if (t.dataset.cnew) { openCreator(null); render(); const n = $('c-name'); if (n) n.focus(); return true; }
+    if (t.dataset.cedit) { openCreator(t.dataset.cedit); render(); return true; }
+    if (t.dataset.cdup) {
+      const c = customOf(t.dataset.cdup), id = 'c-' + Date.now().toString(36);
+      st.custom.push({ id, name: (c.name + ' (копия)').slice(0, 40), params: CR.sanitize(c.params), dur: c.dur });
+      st.sel.scen = id; st.sel.level = 'normal'; shareCode = null; App.save(); render(); return true;
+    }
+    if (t.dataset.cshare) { const c = customOf(t.dataset.cshare); shareCode = shareCode && shareCode.id === c.id ? null : { id: c.id, code: CR.encode(c) }; renderDetail(); return true; }
+    if (t.id === 'share-copy') {
+      const ta = $('share-code'), ok = $('share-ok');
+      const done = () => { ok.textContent = 'Скопировано'; };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(ta.value).then(done, () => { ta.select(); ok.textContent = 'Выделено — нажмите Ctrl+C'; });
+      else { ta.select(); ok.textContent = 'Выделено — нажмите Ctrl+C'; }
+      return true;
+    }
+    if (t.dataset.cdel) {
+      const c = customOf(t.dataset.cdel), n = runsOf(c.id).length;
+      confirmBox = { text: `Удалить сценарий «${c.name}»${n ? ` и его статистику (${n} забегов)` : ''}?`, yes: 'Удалить', act: () => {
+        st.custom = st.custom.filter(x => x.id !== c.id); st.runs = st.runs.filter(r => r.s !== c.id);
+        if (lastRes && lastRes.s === c.id) lastRes = null;
+        st.sel.scen = App.SCENARIOS[0].id; st.sel.level = 'normal'; shareCode = null; App.save();
+      } };
+      renderDetail(); return true;
+    }
+    if (!creator) return false;
+    if (t.dataset.ctpl) { readCreatorName(); const tp = CR.TEMPLATES[+t.dataset.ctpl]; creator.params = CR.sanitize(tp.p); if (/^Мой сценарий/.test(creator.name)) creator.name = tp.name; renderDetail(); return true; }
+    if (t.id === 'c-import-go') {
+      const code = $('c-import').value, d = CR.decode(code);
+      if (!d) { creator.imp = code; renderDetail(); $('c-import-msg').textContent = 'Не похоже на код сценария AimLite.'; return true; }
+      Object.assign(creator, { name: d.name, params: d.params, dur: d.dur, imp: '' }); renderDetail(); $('c-import-msg').textContent = 'Загружено — проверьте и сохраните.'; return true;
+    }
+    if (t.dataset.cshield) { readCreatorName(); const v = t.dataset.cshield; creator.params.shield = v !== 'none'; if (v !== 'none') creator.params.shType = v; creator.params = CR.sanitize(creator.params); renderDetail(); return true; }
+    if (t.dataset.cset) { readCreatorName(); const [k, v] = t.dataset.cset.split(':'); creator.params[k] = v; creator.params = CR.sanitize(creator.params); renderDetail(); return true; }
+    if (t.dataset.cdur) { readCreatorName(); creator.dur = +t.dataset.cdur; renderDetail(); return true; }
+    if (t.id === 'c-save') { saveCreator(false); render(); return true; }
+    if (t.id === 'c-cancel') { creator = null; confirmBox = null; render(); return true; }
+    if (t.id === 'c-yes' && confirmBox) { const a = confirmBox.act; confirmBox = null; a(); render(); return true; }
+    if (t.id === 'c-no') { confirmBox = null; renderDetail(); return true; }
+    return false;
+  }
+  // Числа применяются без перерисовки (чтобы не терять фокус), кроме тех, от которых зависят видимые поля.
+  function handleCreatorChange(el) {
+    if (!creator) return false;
+    if (el.dataset.cnum) {
+      let v = parseFloat(el.value); if (!isFinite(v)) return true;
+      v = Math.min(+el.max, Math.max(+el.min, v)); el.value = v;
+      const k = el.dataset.cnum; creator.params[k] = v; creator.params = CR.sanitize(creator.params);
+      if (k === 'count' || k === 'gridCols' || k === 'gridRows') { readCreatorName(); renderDetail(); }
+      else { const sm = $('c-sum'); if (sm) sm.textContent = CR.describe(creator.params); creatorPreview(); }
+      return true;
+    }
+    if (el.dataset.cbool) { readCreatorName(); creator.params[el.dataset.cbool] = el.checked; creator.params = CR.sanitize(creator.params); renderDetail(); return true; }
+    return false;
+  }
+
   // ---------- Время забега: своё для каждого сценария и уровня ----------
   const DURS = [[60, '1 мин'], [120, '2 мин'], [300, '5 мин'], [0, 'Без ограничения']];
   const durOf = sc => { const v = (st.durBy || {})[sc.id + ':' + st.sel.level]; return v == null ? rankDur(sc, st.sel.level) : v; };
 
   // ---------- Рекорды и сравнение ----------
-  const diffT = (sc, d) => sc.kind === 'single' ? `${num(Math.abs(d).toFixed(1))} п.п.` : `${num(Math.abs(d).toFixed(1))}${unit(sc)}`;
+  const diffT = (sc, d) => pctKind(sc) ? `${num(Math.abs(d).toFixed(1))} п.п.` : `${num(Math.abs(d).toFixed(1))}${unit(sc)}`;
   function recBanner(sc, r) {
     if (r.ranked === false) return '';
-    if (r.first) return `<div class="rec"><b class="big">Первый результат на уровне «${esc(lvlName(r.l))}»</b>Теперь есть что бить: ${fmt(sc, r)}</div>`;
+    if (r.first) return `<div class="rec"><b class="big">${sc.custom ? 'Первый результат в этом сценарии' : `Первый результат на уровне «${esc(lvlName(r.l))}»`}</b>Теперь есть что бить: ${fmt(sc, r)}</div>`;
     const avg = r.prevAvg != null ? r.score - r.prevAvg : null;
     if (r.best) return `<div class="rec"><b class="big">Новый рекорд!</b>Было ${fmt(sc, { score: r.prevBest })} → стало <span class="up">${fmt(sc, r)}</span>, +${diffT(sc, r.score - r.prevBest)}` +
       (avg != null ? ` · выше вашего среднего за 10 на ${diffT(sc, avg)}` : '') + ` · так держать</div>`;
@@ -279,7 +437,7 @@
   // ---------- Статистика ----------
   function renderStats() {
     const rows = [];
-    App.SCENARIOS.forEach(sc => levelsOf(sc).forEach(l => {
+    App.allScenarios().forEach(sc => levelsOf(sc).forEach(l => {
       const rs = runsOf(sc.id, l.id);
       if (!rs.length) return;
       const last10 = rs.slice(-10), avg = last10.reduce((s, r) => s + r.score, 0) / last10.length;
@@ -324,6 +482,19 @@
         <div class="fields"><label>Цвет<input type="color" id="x-color" data-xh="color" value="${x.color}"></label>
         ${XH_FIELDS.map(f => `<label><span>${f.label}: <b id="xv-${f.k}">${x[f.k]}</b></span><input type="range" id="x-${f.k}" data-xh="${f.k}" min="${f.min}" max="${f.max}" step="${f.step}" value="${x[f.k]}"></label>`).join('')}
         </div></div><p class="note">Размеры в пикселях экрана. Слева увеличенный вид, справа реальный размер на фоне шара.</p></div>
+      <div class="card"><h2>Видео</h2>
+        <h3 style="margin-top:4px">Сетка на стенах</h3><div class="chips">${[['tex', 'Текстура (без ряби)'], ['lines', 'Тонкие линии'], ['off', 'Без сетки']].map(([v, t]) => `<button class="chip${st.video.grid === v ? ' on' : ''}" data-vgrid="${v}">${t}</button>`).join('')}</div>
+        <label style="margin-top:10px">Яркость сетки: <b id="vgridA-v">${Math.round(st.video.gridA * 100)}%</b><input type="range" min="0.15" max="1" step="0.05" value="${st.video.gridA}" data-vgrid-a="1"></label>
+        <h3>Анизотропная фильтрация</h3><div class="chips">${[[1, 'Выкл.'], [4, '4×'], [8, '8×'], [16, '16×']].map(([v, t]) => `<button class="chip${st.video.aniso === v ? ' on' : ''}" data-vaniso="${v}">${t}</button>`).join('')}</div>
+        <h3>Масштаб рендера</h3><div class="chips">${[[0.5, '50%'], [0.75, '75%'], [1, '100%'], [1.5, '150%'], [2, '200%']].map(([v, t]) => `<button class="chip${st.video.scale === v ? ' on' : ''}" data-vscale="${v}">${t}</button>`).join('')}</div>
+        <div class="lgrid" style="margin-top:12px"><label class="chk"><input type="checkbox" data-vaa="1"${st.video.aa ? ' checked' : ''}><span><b>Сглаживание краёв (MSAA)</b><br><span class="d">Сглаживает края шаров и линий.${st.video.aa !== App.game.msaa ? ' Применится после перезагрузки.' : ''}</span></span></label></div>
+        ${st.video.aa !== App.game.msaa ? '<button class="ghost" id="v-reload" style="margin-top:8px">Перезагрузить сейчас</button>' : ''}
+        <p class="note">Рябь сетки вдали убирает «Текстура»: линии плавно сливаются с расстоянием. Анизотропия держит пол и стены чёткими под углом. Масштаб выше 100% — сглаживание суперсэмплингом, сильнее грузит видеокарту; ниже 100% — для слабых ПК.</p></div>
+      <div class="card"><h2>Тема</h2><div class="chips">${App.THEMES.map(t => `<button class="chip${(st.theme || 'system') === t.id ? ' on' : ''}" data-theme-set="${t.id}">${t.name}</button>`).join('')}</div>
+        <p class="note">«Как в системе» переключается вместе со светлой или тёмной темой Windows, macOS или телефона. Арена тоже меняет цвета.</p></div>
+      <div class="card"><h2>Цвета шаров</h2><div class="chips">${App.COLOR_PRESETS.map((pr, i) => `<button class="chip" data-cpre="${i}">${pr.name}</button>`).join('')}</div>
+        <div class="swatches" style="margin-top:14px">${App.BALL_COLORS.map(d => `<label><input type="color" data-bcol="${d.k}" value="${App.theme.color(d.k)}">${d.label}</label>`).join('')}</div>
+        <p class="note">Свечение шара подстраивается под выбранный цвет. «Для дальтоников» заменяет пары красный/зелёный на оранжевый/голубой.</p></div>
       <div class="card"><h2>Звуки</h2><div class="fields">
         ${Object.entries(App.SOUNDS).map(([k, d]) => `<label>${d.label}<span class="snd"><select id="snd-${k}" data-snd="${k}">${d.opts.map(([v, t]) => `<option value="${v}"${((st.snd || {})[k] || d.def) === v ? ' selected' : ''}>${t}</option>`).join('')}</select><button class="ghost play" data-play="${k}" aria-label="Прослушать">▶</button></span></label>`).join('')}
       </div><p class="note">«Появление цели» объёмное: в игре слышно, с какой стороны появился шар.</p></div>
@@ -350,8 +521,8 @@
     const t = e.target.closest('button');
     if (!t || !($('ui').contains(t) || $('pause').contains(t))) return;
     if (t.dataset.tab) { tab = t.dataset.tab; resetArm = false; render(); return; }
-    if (t.dataset.scen) { editor = null; confirmBox = null;
-      const ns = App.SCENARIOS.find(x => x.id === t.dataset.scen);
+    if (t.dataset.scen) { editor = null; confirmBox = null; creator = null; shareCode = null;
+      const ns = App.findScenario(t.dataset.scen);
       if (ns && ns.pack) { st.lastPack = st.lastPack || {}; st.lastPack[ns.pack] = ns.id; }
       if (ns && !levelsOf(ns).some(l => l.id === st.sel.level)) st.sel.level = 'normal'; st.sel.scen = t.dataset.scen; App.save(); render(); return; }
     if (t.dataset.dur != null && t.classList.contains('chip')) { st.durBy = st.durBy || {}; st.durBy[scen().id + ':' + st.sel.level] = +t.dataset.dur; App.save(); renderDetail(); return; }
@@ -364,6 +535,13 @@
     if (t.id === 'c-yes') { const a = confirmBox.act; confirmBox = null; a(); render(); return; }
     if (t.id === 'c-no') { confirmBox = null; renderDetail(); return; }
     if (t.dataset.level) { editor = null; confirmBox = null; st.sel.level = t.dataset.level; App.save(); render(); return; }
+    if (handleCreatorClick(t)) return;
+    if (t.dataset.vgrid) { st.video.grid = t.dataset.vgrid; App.save(); App.game.applyVideo(); renderSettings(); return; }
+    if (t.dataset.vaniso) { st.video.aniso = +t.dataset.vaniso; App.save(); App.game.applyVideo(); renderSettings(); return; }
+    if (t.dataset.vscale) { st.video.scale = +t.dataset.vscale; App.save(); App.game.applyVideo(); renderSettings(); return; }
+    if (t.id === 'v-reload') { App.save(); location.reload(); return; }
+    if (t.dataset.themeSet) { st.theme = t.dataset.themeSet; App.save(); App.theme.apply(); renderSettings(); return; }
+    if (t.dataset.cpre) { st.colors = Object.assign({}, App.COLOR_PRESETS[+t.dataset.cpre].c); App.save(); App.game.applyColors(); renderSettings(); return; }
     if (t.dataset.xhp) { Object.assign(st.xh, App.XH_PRESETS[+t.dataset.xhp].c); App.save(); App.crosshair.draw(); renderSettings(); return; }
     if (t.dataset.play) { App.sfx.init(); playDemo(t.dataset.play); return; }
     if (t.id === 'p-resume') { App.game.resume(); return; }
@@ -379,6 +557,13 @@
   document.addEventListener('input', e => {
     const el = e.target;
     if (el.dataset.vol) { st.vol = +el.value; $('vol-v').textContent = Math.round(st.vol * 100) + '%'; App.save(); App.sfx.init(); App.sfx.setVol(); App.sfx.hit(); return; }
+    if (el.dataset.cnum && creator) {
+      const v = parseFloat(el.value);
+      if (isFinite(v) && v >= +el.min && v <= +el.max) { creator.params[el.dataset.cnum] = v; creator.params = CR.sanitize(creator.params); const sm = $('c-sum'); if (sm) sm.textContent = CR.describe(creator.params); creatorPreview(); }
+      return;
+    }
+    if (el.dataset.vgridA) { st.video.gridA = +el.value; $('vgridA-v').textContent = Math.round(el.value * 100) + '%'; App.save(); App.game.applyVideo(); return; }
+    if (el.dataset.bcol) { st.colors = st.colors || {}; st.colors[el.dataset.bcol] = el.value; App.save(); App.game.applyColors(); App.crosshair.preview($('xh-prev')); return; }
     if (el.dataset.xh) {
       st.xh[el.dataset.xh] = el.type === 'color' ? el.value : +el.value;
       const v = $('xv-' + el.dataset.xh); if (v) v.textContent = el.value;
@@ -398,6 +583,8 @@
       const v = el.tagName === 'SELECT' ? el.value : clamp(); if (v == null) return;
       editor.params[el.dataset.eparam] = v; App.game.preview(scen(), st.sel.level); return;
     }
+    if (el.dataset.vaa) { st.video.aa = el.checked; App.save(); renderSettings(); return; }
+    if (handleCreatorChange(el)) return;
     if (el.dataset.elearn && editor) { editor.learn[el.dataset.elearn] = el.checked; return; }
     if (el.dataset.eprof && editor) { editor.learn.profile = el.dataset.eprof; return; }
   });
@@ -406,7 +593,7 @@
     show(res) {
       if (res) {
         $('msg').hidden = true;
-        const sc = App.SCENARIOS.find(s => s.id === res.s);
+        const sc = App.findScenario(res.s);
         if (res.ranked !== false) {
           const rs = runsOf(res.s, res.l), prev = bestOf(rs), last10 = rs.slice(-10);
           res.first = !prev; res.best = !!prev && res.score > prev.score;
