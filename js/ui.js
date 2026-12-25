@@ -23,8 +23,9 @@
   let editor = null, confirmBox = null;   // editor: { id|null, name, params, dur, learn }
   let creator = null, shareCode = null;  // creator: { id|null, name, params, dur }
   const runsOf = (sid, l) => st.runs.filter(r => r.s === sid && (!l || r.l === l));
-  const unit = sc => sc.custom ? CR.unit(sc.common) : ({ corridor: ' уб.', shield: ' тап.', click: ' оч.', learn: ' оч.', pick: ' уб.', scatter: ' тап.', breakaway: ' уб.' }[sc.kind] || '%');
-  const pctKind = sc => sc.kind === 'single' || (sc.custom && sc.common.inf);
+  const unit = sc => sc.kind === 'custom' ? CR.unit(sc.common) : ({ corridor: ' уб.', shield: ' тап.', click: ' оч.', learn: ' оч.', pick: ' уб.', scatter: ' тап.', breakaway: ' уб.' }[sc.kind] || '%');
+  const pctKind = sc => sc.kind === 'single' || (sc.kind === 'custom' && sc.common.inf);
+  const trackOnly = sc => sc.kind === 'single' || sc.kind === 'corridor' || (sc.kind === 'custom' && !CR.hasTap(sc.common));
   const fmt = (sc, r) => pctKind(sc) ? `${num(r.score)}%` : `${num(r.score)}${unit(sc)}`;
   const bestOf = rs => rs.length ? rs.reduce((a, b) => (b.score > a.score ? b : a)) : null;
   const when = t => new Date(t).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -64,25 +65,13 @@
   }
 
   // ---------- Сценарии ----------
-  // Сценарии с одинаковым pack показываются одним пунктом; внутри — выбор паттерна.
-  const packOf = sc => sc.pack ? App.SCENARIOS.filter(x => x.pack === sc.pack) : null;
   function renderList() {
     let html = '', grp = '';
-    const shownPack = {};
     App.SCENARIOS.forEach(sc => {
       if (sc.group !== grp) { grp = sc.group; html += `<div class="grp">${esc(grp)}</div>`; }
-      if (sc.pack) {
-        if (shownPack[sc.pack]) return;
-        shownPack[sc.pack] = 1;
-        const mem = packOf(sc), cur = mem.find(x => x.id === st.sel.scen), lastId = (st.lastPack || {})[sc.pack] || mem[0].id;
-        html += `<button class="item${cur ? ' on' : ''}" data-scen="${cur ? cur.id : lastId}">
-          <span class="k">1</span><span>${esc(sc.group)}<br><span class="d">${mem.length} паттернов движения</span></span>
-          <span class="bs">${cur ? esc(cur.pname) : ''}</span></button>`;
-        return;
-      }
       const b = bestOf(runsOf(sc.id, st.sel.scen === sc.id ? st.sel.level : null));
-      html += `<button class="item${sc.kind !== 'single' ? ' scen' : ''}${sc.id === st.sel.scen ? ' on' : ''}" data-scen="${sc.id}">
-        <span class="k">${sc.kind === 'single' ? '1' : sc.targets || 2}</span><span>${esc(sc.name)}</span>
+      html += `<button class="item scen${sc.id === st.sel.scen && !creator ? ' on' : ''}" data-scen="${sc.id}">
+        <span class="k">${sc.targets || 1}</span><span>${esc(sc.name)}</span>
         <span class="bs">${b ? fmt(sc, b) : ''}</span></button>`;
     });
     const mine = CR.list();
@@ -96,7 +85,7 @@
   }
 
   function paramSummary(sc, p) {
-    if (sc.custom) return CR.describe(p);
+    if (sc.kind === 'custom') return CR.describe(p);
     if (sc.kind === 'scatter') return [`большой ${num(p.rad)} м, ${num(p.speed)} м/с, ${num(p.ttk)} с трекинга`, `маленькие ${num(p.smallRad)} м, ${num(p.smallSpeed)} м/с, ${num(p.smallLife)} с на тап`, `зона ${num(p.zoneW)}×${num(p.zoneH)}°`, `дистанция ${num(p.dist)} м`].join(' · ');
     if (sc.kind === 'breakaway') return [`радиус ${num(p.rad)} м`, `скорость ${num(p.speed)} м/с`, p.method === 'track' ? `${num(p.ttk)} с трекинга` : 'один клик', `живёт ${num(p.life)} с`, `усложнение: ${p.adapt === 'speed' ? 'скорость' : 'размер'}`, `зона ${num(p.zoneW)}×${num(p.zoneH)}°`, `дистанция ${num(p.dist)} м`].join(' · ');
     if (sc.kind === 'pick') return [`радиус ${num(p.rad)} м`, `время на выбор ${num(p.window)} с → ×${num(p.winStep)} за успех, не меньше ${num(p.winMin)} с`, `зона ${num(p.zoneW)}×${num(p.zoneH)}°`, `дистанция ${num(p.dist)} м`].join(' · ');
@@ -124,7 +113,7 @@
       const r = lastRes;
       html += recBanner(sc, r);
       html += `<div class="res">${r.ranked === false ? 'Тренировка без записи' : 'Последний забег'}${lvlPart(sc, r.l)}: <b>${fmt(sc, r)}</b>` +
-        (sc.custom ? customResult(sc, r) : '') +
+        (sc.kind === 'custom' ? customResult(sc, r) : '') +
         (sc.kind === 'corridor' ? ` · упущено ${r.lost} · дальше всего ${num(r.maxD)} м · на цели ${num(r.acc)}%` : '') +
         (sc.kind === 'shield' ? ` · промахов ${r.miss} · поздно ${r.late} · реакция ${r.react ? r.react + ' мс' : '—'} · дальше всего ${num(r.maxD)} м` : '') +
         (sc.kind === 'learn' && r.lrn ? learnSummary(r) : '') +
@@ -133,14 +122,10 @@
         (sc.kind === 'breakaway' ? ` · макс. сложность ${r.maxK} · промахов ${r.miss} · поздно ${r.late} · успешных ${num(r.acc)}%` : '') +
         (sc.kind === 'click' || sc.kind === 'learn' ? ` · попаданий ${r.hits} · промахов ${r.miss} · точность ${num(r.acc)}% · ${num(r.kps)} уб./с` : '') +
 
-        (r.tl && r.tl.length > 1 ? `<div class="chart" id="res-chart"></div><div class="legend">${pctKind(sc) ? '' : '<span><i style="background:var(--teal)"></i>очки</span>'}<span><i style="background:var(--acc)"></i>${pctKind(sc) || (sc.custom && !CR.hasTap(sc.common)) ? 'на цели' : 'точность'}, %</span></div>` : '') +
+        (r.tl && r.tl.length > 1 ? `<div class="chart" id="res-chart"></div><div class="legend">${pctKind(sc) ? '' : '<span><i style="background:var(--teal)"></i>очки</span>'}<span><i style="background:var(--acc)"></i>${trackOnly(sc) ? 'на цели' : 'точность'}, %</span></div>` : '') +
         `</div>`;
     }
-    if (sc.pack) {
-      html += `<h2>${esc(sc.group)}</h2><p class="desc">Один шар с бесконечным HP: держи прицел на нём. Урон идёт без кнопки, счёт — доля времени на цели. У каждого паттерна свои рекорды и свои режимы.</p>`;
-      html += `<h3>Паттерн движения</h3><div class="chips">${packOf(sc).map(x => `<button class="chip${x.id === sc.id ? ' on' : ''}" data-scen="${x.id}">${esc(x.pname)}</button>`).join('')}</div>`;
-      html += `<p class="desc" style="margin-top:10px">${esc(sc.desc)}</p><h3>Уровень</h3>`;
-    } else html += `<h2>${esc(sc.name)}</h2><p class="desc">${esc(sc.desc)}</p>`;
+    html += `<h2>${esc(sc.name)}</h2><p class="desc">${esc(sc.desc)}</p>`;
     const pr = App.presetOf(sc.id, lv);
     if (sc.custom) html += `<div class="chips"><button class="chip" data-cedit="${sc.id}">${ICON_EDIT}&nbsp;Изменить</button><button class="chip" data-cdup="${sc.id}">Копия</button><button class="chip" data-cshare="${sc.id}">Поделиться</button><button class="chip icon" data-cdel="${sc.id}" aria-label="Удалить сценарий">${ICON_DEL}</button></div>` +
       (shareCode && shareCode.id === sc.id ? `<div class="card ed"><h3 style="margin-top:0">Код сценария</h3><textarea id="share-code" readonly>${esc(shareCode.code)}</textarea><div class="row" style="margin-top:8px"><button class="ghost" id="share-copy">Скопировать</button><span class="hint" id="share-ok"></span></div><p class="hint">Отправьте код другу: в AimLite он нажмёт «+ Создать сценарий» → «Вставить код».</p></div>` : '');
@@ -163,8 +148,8 @@
       html += `<div class="kpis"><div class="kpi"><div class="v">${fmt(sc, b)}</div><div class="l">рекорд</div></div>
         <div class="kpi"><div class="v">${num(avg)}${unit(sc)}</div><div class="l">среднее за 10</div></div>
         <div class="kpi"><div class="v">${rs.length}</div><div class="l">забегов</div></div>` +
-        (sc.kind === 'corridor' || sc.kind === 'shield' || (sc.custom && sc.common.progDist) ? `<div class="kpi"><div class="v">${num(Math.max(...rs.map(r => r.maxD || 0)))} м</div><div class="l">дальше всего</div></div>` : '') +
-        `</div>${spark(rs)}<ul class="runs">${rs.slice(-5).reverse().map(r => `<li><span>${when(r.t)}</span><span>${fmt(sc, r)} · ${sc.kind === 'single' || sc.kind === 'corridor' || (sc.custom && !CR.hasTap(sc.common)) ? 'на цели' : 'точность'} ${num(r.acc)}%</span></li>`).join('')}</ul>`;
+        (sc.kind === 'corridor' || sc.kind === 'shield' || (sc.kind === 'custom' && sc.common.progDist) ? `<div class="kpi"><div class="v">${num(Math.max(...rs.map(r => r.maxD || 0)))} м</div><div class="l">дальше всего</div></div>` : '') +
+        `</div>${spark(rs)}<ul class="runs">${rs.slice(-5).reverse().map(r => `<li><span>${when(r.t)}</span><span>${fmt(sc, r)} · ${trackOnly(sc) ? 'на цели' : 'точность'} ${num(r.acc)}%</span></li>`).join('')}</ul>`;
     } else html += `<p class="note">Пока нет забегов${sc.custom ? ' в этом сценарии' : ' на этом уровне'}.</p>`;
     $('scen-detail').innerHTML = html;
     if (lastRes && lastRes.s === sc.id) drawChart($('res-chart'), lastRes.tl, sc);
@@ -285,11 +270,20 @@
       ${p.count > 1 ? `<div class="lgrid" style="margin-top:10px">${chk('oneActive', 'Активна одна цель', 'Остальные серые и неуязвимы; после убийства активной становится другая — как в Switch Track.')}</div>` : ''}</div>`;
     h += `<div class="sec"><h3>Сетка появления</h3><div class="lgrid">${chk('gridOn', 'Появляться только в узлах сетки', 'Зона делится на столбцы × строки, цели встают в центры клеток (свободные, не туда же, где только что была цель).')}</div>
       ${p.gridOn ? `<div class="fields" style="margin-top:10px">${numF('grid')}</div>${p.count > p.gridCols * p.gridRows ? '<p class="hint">Узлов меньше, чем шаров: часть шаров встанет в занятые узлы.</p>' : ''}` : ''}</div>`;
+    const wideArc = p.zoneShape !== 'plane' && p.arcW > 150 && !['field', 'void'].includes(p.map);
     h += `<div class="sec"><h3>Движение</h3><div class="chips">${CR.MOVES.map(([v, t]) => chip('move', v, t)).join('')}</div>
-      <div class="fields" style="margin-top:10px">${numF('mv')}</div><p class="hint">Зона в градусах: на любой дистанции она одинаковая для глаза и руки. В ней цели появляются и двигаются.</p></div>`;
+      <h3>Форма зоны</h3><div class="mapgrid">${CR.ZONES.map(([v, t, d]) => `<button class="chip${p.zoneShape === v ? ' on' : ''}" data-cset="zoneShape:${v}"><b>${t}</b><small>${d}</small></button>`).join('')}</div>
+      <div class="fields" style="margin-top:10px">${numF('mv')}</div>
+      <p class="hint">${p.zoneShape === 'plane' ? 'Зона в градусах: на любой дистанции она одинаковая для глаза и руки. В ней цели появляются и двигаются.' : 'Цели летают по дуге на расстоянии «Дистанция» от тебя. 360° — замкнутый круг, цель может обойти тебя сзади.'}</p>
+      ${wideArc ? '<p class="hint" style="color:var(--bad)">У этой карты за спиной и по бокам стены — для широкой дуги лучше выбрать «Поле» или «Космос».</p>' : ''}</div>`;
     h += `<div class="sec"><h3>Шар</h3><div class="chips">${chip('type', 'track', 'Трекинг')}${chip('type', 'tap', 'Тап')}</div>
       <div class="lgrid" style="margin-top:10px">${p.type === 'track' ? chk('inf', 'Бесконечное HP', 'Убить нельзя, счёт — доля времени на цели.') : ''}${p.inf ? '' : chk('regen', 'Реген HP', 'Если цель не трогать, HP восстанавливается.')}</div>
-      <div class="fields" style="margin-top:10px">${numF('hp')}</div></div>`;
+      <div class="fields" style="margin-top:10px">${numF('hp')}</div>
+      ${CR.hasTap(p) ? `<div class="lgrid" style="margin-top:10px">${chk('hoverTap', 'Подсветка тап-цели под прицелом', 'Цель светится ярче, когда прицел на ней. Без подсветки сложнее: понять, что попадёшь, можно только глазами.')}</div>` : ''}</div>`;
+    h += `<div class="sec"><h3>Изменение со временем</h3><p class="hint" style="margin-top:0">Каждая цель после появления меняет размер или дистанцию с заданной скоростью — независимо от прогрессии.</p>
+      <div class="lgrid" style="margin-top:10px">${chk('sizeAnim', 'Менять размер', 'Радиус идёт от стартового к конечному: меньше — уменьшается, больше — растёт.')}${p.sizeAnim ? chk('sizeDie', 'Исчезает, когда размер дошёл до конца', 'Считается упущенной.') : ''}
+      ${chk('distAnim', 'Менять дистанцию', 'Цель приближается (сдвиг с минусом) или отдаляется.')}${p.distAnim ? chk('distDie', 'Исчезает, когда сдвиг закончился', 'Считается упущенной.') : ''}</div>
+      <div class="fields" style="margin-top:10px">${numF('anim')}</div></div>`;
     const shv = p.shield ? p.shType : 'none';
     if (!p.inf) h += `<div class="sec"><h3>Щит</h3><div class="chips">${[['none', 'Без щита'], ['track', 'Снимается трекингом'], ['tap', 'Снимается тапами']].map(([v, t]) => `<button class="chip${shv === v ? ' on' : ''}" data-cshield="${v}">${t}</button>`).join('')}</div>
       <p class="hint">Щит — сфера вокруг шара: пока она есть, по ядру урон не проходит.</p>
@@ -523,7 +517,6 @@
     if (t.dataset.tab) { tab = t.dataset.tab; resetArm = false; render(); return; }
     if (t.dataset.scen) { editor = null; confirmBox = null; creator = null; shareCode = null;
       const ns = App.findScenario(t.dataset.scen);
-      if (ns && ns.pack) { st.lastPack = st.lastPack || {}; st.lastPack[ns.pack] = ns.id; }
       if (ns && !levelsOf(ns).some(l => l.id === st.sel.level)) st.sel.level = 'normal'; st.sel.scen = t.dataset.scen; App.save(); render(); return; }
     if (t.dataset.dur != null && t.classList.contains('chip')) { st.durBy = st.durBy || {}; st.durBy[scen().id + ':' + st.sel.level] = +t.dataset.dur; App.save(); renderDetail(); return; }
     if (t.dataset.pnew) { if (editor) readEditorName(); openEditor(scen(), null); renderDetail(); $('e-name').focus(); return; }

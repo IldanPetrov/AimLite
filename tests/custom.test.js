@@ -57,4 +57,10 @@ test('сетка и тапы на добивание округляются до
   const p = CR.sanitize({ gridCols: 4.6, gridRows: 0, winTaps: 1.2 });
   assert.deepStrictEqual([p.gridCols, p.gridRows, p.winTaps], [5, 1, 1]);
 });
+test('форма зоны и анимации проходят проверку', () => {
+  assert.strictEqual(CR.sanitize({ zoneShape: 'torus' }).zoneShape, 'plane');
+  const p = CR.sanitize({ zoneShape: 'sphere', arcW: 999, arcH: 500, sizeAnim: true, distDelta: -500 });
+  assert.deepStrictEqual([p.zoneShape, p.arcW, p.arcH, p.sizeAnim, p.distDelta], ['sphere', 360, 170, true, -100]);
+  assert.ok(/сфера 360×170°/.test(CR.describe(p)));
+});
 console.log(`\n${n} тестов пройдено`);

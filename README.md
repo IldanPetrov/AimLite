@@ -35,13 +35,14 @@
 
 | Сценарий | Что тренирует |
 |---|---|
-| **Трекинг** (8 паттернов) | Один шар с бесконечным HP. Паттерны: гибрид, «палка», убегает от прицела, стрейфы, плавный рандом, против мыши, разворот при попадании, глобальный уклон. |
+| **Трекинг** (14 упражнений) | Плавный трекинг, Стрейфы, Реактивный трекинг, Палка, Убегающая цель, Против мыши, Разворот при попадании, Глобальный уклон — на время на цели; Трекинг 360° и Панорама 180° — цель летает вокруг игрока; Тающие цели, Наплыв, Два слоя, Три цели — цели с HP, счёт по убийствам. |
 | **Коридор: 2 шара** | Трекинг двух шаров с HP. Убил — следующий дальше, вплоть до 80 м. |
 | **Switch Track Verified** | Два шара: один под щитом, второй неуязвим. Трекингом снимаешь щит, у тебя 1 с на тап по ядру. Попал — цели дальше, промах или опоздание — ближе. |
 | **Bardoz** | 6 маленьких статичных шаров на 40 м, переключение и точный клик. Промах ломает ближайший шар. |
 | **Bardoz Learning** | Bardoz с разбором каждого флика: на какую цель пошёл, ровно ли по прямой, перелёт или недолёт, профиль скорости (Next Target Impulse / Precise Flick), цветной трейс мыши. |
 | **Color Pick** | Шар в центре синий или красный — тапни его, потом сбей шар того же цвета. Чем лучше, тем меньше времени на выбор. |
 | **Scatter Track** | Большой шар трекаешь, из него вылупляются два маленьких — их тапаешь. |
+| **Scatter Shot** | То же, но всё неподвижно: большой сбиваешь тапом, маленькие появляются рядом. |
 | **Breakaway** (4 варианта) | Тапни центр — где-то появляется шар и улетает по прямой. Дотрекать или зафликать. Сложность растёт по скорости или по размеру. |
 
 ## Конструктор сценариев
@@ -53,8 +54,10 @@
 | Карта | Коридор 50×50, Зал 100×30, Коробка со своими размерами, Тоннель, Стена, Поле, Космос; расстояние до дальней стены |
 | Цели | Число шаров (1–6), радиус, дистанция, «активна одна цель» (остальные серые, как в Switch Track) |
 | Сетка появления | Столбцы × строки: цели встают только в центры свободных клеток (как в Gridshot) |
-| Движение | Статичные или паттерн: стрейфы, плавный рандом, гибрид, палка, убегает от прицела, против мыши, разворот при попадании, глобальный уклон; скорость, реакция, зона в градусах |
-| Шар | Тап (HP — число тапов) или трекинг (HP — секунды трекинга, можно бесконечное); реген HP |
+| Движение | Статичные или паттерн: стрейфы, плавный рандом, гибрид, палка, убегает от прицела, против мыши, разворот при попадании, глобальный уклон; скорость, реакция |
+| Форма зоны | Плоскость (ширина и высота в градусах), цилиндр (угол слева направо и высота), сфера (углы по горизонтали и вертикали); 360° — замкнутый круг вокруг игрока |
+| Изменение со временем | Размер шара идёт к заданному радиусу, дистанция сдвигается ближе или дальше — со своей скоростью; по галочке цель исчезает в конце |
+| Шар | Тап (HP — число тапов) или трекинг (HP — секунды трекинга, можно бесконечное); реген HP; подсветка тап-цели под прицелом (по умолчанию выключена) |
 | Щит | Без щита, снимается трекингом (секунды) или тапами (число); реген щита; окно на добивание ядра и лимит тапов на добивание |
 | Правила | Время жизни цели, задержка появления, штраф за промах, «промах ломает ближайший шар», длительность для рейтинга |
 | Прогрессия | За каждое убийство: отдалять, уменьшать, ускорять (вместе или по отдельности); упущенная цель откатывает шаг |
@@ -154,9 +157,9 @@ Issues и pull requests приветствуются: новые сценари�
 **AimLite** is a lightweight browser aim trainer inspired by Aimlabs and KovaaK's. No install, no account: open `index.html` and train. The UI is in Russian.
 
 - Valorant-style sensitivity (sens × 0.07° per count), configurable FOV, raw mouse input where supported.
-- Scenarios: Tracking (8 movement patterns), two-target Corridor, Switch Track Verified (shield → tap window), Bardoz (6 static targets), Bardoz Learning (per-flick analysis: target detection, straightness corridor, over/under-flick, speed profiles, speed-colored mouse trace), Color Pick, Scatter Track, Breakaway (4 variants).
+- Scenarios: 14 tracking exercises (incl. 360° sphere, 180° panorama, shrinking, approaching, shielded and multi-target), two-target Corridor, Switch Track Verified (shield → tap window), Bardoz (6 static targets), Bardoz Learning (per-flick analysis: target detection, straightness corridor, over/under-flick, speed profiles, speed-colored mouse trace), Color Pick, Scatter Track, Scatter Shot, Breakaway (4 variants).
 - Easy / Normal / Hard levels plus user-saved custom modes with their own records.
-- Scenario creator: 7 maps with adjustable back wall, 1–6 targets, static or any tracking pattern, tap or tracking HP, shields (tracking or tap) with regen and a finishing window, distance progression, one-active-target mode, target lifetime; templates and shareable `AIMLITE1:` codes.
+- Scenario creator: plane, cylindrical and spherical (up to 360°) zones, time-based shrink/grow and approach/retreat, 7 maps with adjustable back wall, 1–6 targets, static or any tracking pattern, tap or tracking HP, shields (tracking or tap) with regen and a finishing window, distance progression, one-active-target mode, target lifetime; templates and shareable `AIMLITE1:` codes.
 - Light, dark and gray themes (follows the system by default) and configurable target colors, including a colorblind preset.
 - Video settings: shimmer-free mip-mapped grid texture (or lines/off), anisotropic filtering, render scale, MSAA. The creator shows a live preview with the spawn zone, grid nodes and progression limits.
 - Run history, score/accuracy charts, record celebration, pause, countdowns, configurable synthesized sounds with spatial spawn cues, crosshair editor, FPS meter.

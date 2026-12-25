@@ -201,6 +201,21 @@
   function buildZoneViz(nodes) {
     zoneViz.children.slice().forEach(c => { zoneViz.remove(c); c.geometry.dispose(); c.material.dispose(); });
     const p = R.p, z = zoneLim(R.D), col = 0xff3b4d;
+    if (curved()) {
+      const rr = R.D + p.rad + 0.05, A = Math.min(360, p.arcW) * DEG;
+      const mat = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide, fog: false });
+      const geo = p.zoneShape === 'cyl'
+        ? new THREE.CylinderGeometry(rr, rr, p.cylH, 64, 1, true, Math.PI - A / 2, A)
+        : new THREE.SphereGeometry(rr, 64, 32, -Math.PI / 2 - A / 2, A, Math.PI / 2 - Math.min(170, p.arcH) * DEG / 2, Math.min(170, p.arcH) * DEG);
+      zoneViz.add(new THREE.Mesh(geo, mat));
+      if (nodes && nodes.length) {
+        const a = new Float32Array(nodes.length * 3), tmp = { u: 0, v: 0, dg: R.D - 0.03, dOff: 0 };
+        nodes.forEach((n, i) => { tmp.u = n.x; tmp.v = n.y; cuWorld(tmp); a[3 * i] = tmp.x; a[3 * i + 1] = tmp.y; a[3 * i + 2] = tmp.z; });
+        const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(a, 3));
+        zoneViz.add(new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 5, sizeAttenuation: false, transparent: true, opacity: 0.8, fog: false })));
+      }
+      return;
+    }
     const plane = new THREE.Mesh(new THREE.PlaneGeometry(2 * z.x, 2 * z.y), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide, fog: false }));
     plane.position.set(0, 0, -R.D - p.rad - 0.05); zoneViz.add(plane);
     const rect = (w, h, d, op) => new THREE.Line(new THREE.BufferGeometry().setFromPoints([[-w, -h], [w, -h], [w, h], [-w, h], [-w, -h]].map(([x, y]) => new THREE.Vector3(x, y, -d))), new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: op, fog: false }));
@@ -542,32 +557,46 @@
   }
 
   // ---------- Scatter Track: большой шар трекаешь, из него вылупляются два маленьких — их тапаешь ----------
+  // Scatter Shot (method: 'tap'): большой неподвижный шар сбивается тапом, маленькие появляются рядом и стоят на месте.
   function scBig(b) {
-    const z = zoneLim(R.p.dist);
-    Object.assign(b, { role: 'big', r: R.p.rad, z: -R.p.dist, x: rand(-z.x, z.x) * 0.7, y: rand(-z.y, z.y) * 0.7, hp: 1, live: true, age: 0, spd: R.p.speed, pat: 'wander', free: false });
-    App.PAT.init(b, 'wander');
+    const z = zoneLim(R.p.dist), still = R.p.method === 'tap';
+    Object.assign(b, { role: 'big', r: R.p.rad, z: -R.p.dist, x: rand(-z.x, z.x) * 0.7, y: rand(-z.y, z.y) * 0.7, hp: 1, live: true, age: 0, spd: still ? 0 : R.p.speed, pat: still ? 'straight' : 'wander', free: false });
+    App.PAT.init(b, b.pat);
   }
   function scSplit(big) {
     big.live = false; R.kills++; App.sfx.kill(); flash(big, HEX.hit);
     const a = Math.random() * Math.PI * 2;
+    const still = !(R.p.smallSpeed > 0), z = zoneLim(R.p.dist);
     [balls[1], balls[2]].forEach((s, i) => {
-      Object.assign(s, { role: 'small', r: R.p.smallRad, x: big.x, y: big.y, z: big.z, live: true, age: 0, hp: 1, spd: R.p.smallSpeed, pat: 'wander', free: false });
-      App.PAT.init(s, 'wander');
+      Object.assign(s, { role: 'small', r: R.p.smallRad, x: big.x, y: big.y, z: big.z, live: true, age: 0, hp: 1, spd: still ? 0 : R.p.smallSpeed, pat: still ? 'straight' : 'wander', free: false });
+      App.PAT.init(s, s.pat);
       const ang = a + i * Math.PI; s.hx = Math.cos(ang); s.hy = Math.sin(ang); s.nth = ang;
+      if (still) {                       // неподвижные маленькие встают рядом с местом большого, в разные стороны
+        const d = (R.p.near || 2.5) * rand(0.75, 1.25);
+        s.x = Math.max(-z.x, Math.min(z.x, big.x + Math.cos(ang) * d));
+        s.y = Math.max(-z.y, Math.min(z.y, big.y + Math.sin(ang) * d));
+      }
     });
   }
   function scCheck() { if (!balls[0].live && !balls[1].live && !balls[2].live) { scBig(balls[0]); App.sfx.spawn(posOf(balls[0])); } }
   function scatterShot() {
-    const sm = [balls[1], balls[2]].filter(b => b.live);
-    if (!sm.length) return;                            // пока большой жив, клики не наказываются
+    const big = balls[0], sm = [balls[1], balls[2]].filter(b => b.live);
+    if (R.p.method === 'tap' && big.live) {
+      if (hitBall([big]) === big) scSplit(big); else { R.miss++; App.sfx.miss(); }
+      return;
+    }
+    if (!sm.length) return;                            // пока трекаешь большой, клики не наказываются
     const h = hitBall(sm);
     if (h) { h.live = false; R.taps++; App.sfx.hit(); flash(h, HEX.hit); }
-    else { R.miss++; App.sfx.miss(); }
+    else {
+      R.miss++; App.sfx.miss();
+      if (R.p.missBreak === '1' || R.p.missBreak === true) { const n = nearestToAim(sm); n.live = false; R.lost++; flash(n, HEX.miss); }
+    }
     scCheck();
   }
   function scatterTick(dt, h) {
     const big = balls[0];
-    if (big.live && h === big) { big.hp -= dt / R.p.ttk; if (big.hp <= 0) scSplit(big); }
+    if (big.live && h === big && R.p.method !== 'tap') { big.hp -= dt / R.p.ttk; if (big.hp <= 0) scSplit(big); }
     for (const s of [balls[1], balls[2]]) {
       if (!s.live) continue;
       s.age += dt;
@@ -623,12 +652,53 @@
   // ---------- Свой сценарий (конструктор) ----------
   // У шара: hp (доля 0..1), щит sh (доля) и shOn, since/shSince — сколько секунд без урона (для регена),
   // win — сколько осталось окна на добивание после снятия щита, st — 'act' или 'inert' (режим «по одной»).
-  const cuRad = b => b.st === 'inert' ? 0 : b.shOn ? R.p.rad * SHR : R.p.rad;
+  const cuRad = b => b.st === 'inert' ? 0 : b.shOn ? b.r * SHR : b.r;
   const cuDmax = () => { const m = App.CREATOR.mapOf(R.p.map); return m.back ? Math.max(5, R.p.wallD - R.p.rad - 2) : 190; };
   // Узлы сетки появления: центры клеток зоны (столбцы × строки) на текущей дистанции.
+  // Форма зоны: 'plane' — плоскость на дистанции; 'cyl' — дуга цилиндра вокруг игрока (угол по горизонтали, высота в м);
+  // 'sphere' — участок сферы (углы по горизонтали и вертикали). Для дуг шар хранит логические координаты b.u, b.v
+  // (метры вдоль поверхности) и радиус b.dg + b.dOff; мировые x, y, z пересчитывает cuWorld().
+  const curved = () => customMode() && R.p.zoneShape && R.p.zoneShape !== 'plane';
+  function cuBounds(rr) {
+    const p = R.p;
+    if (p.zoneShape === 'cyl') return { u: rr * Math.min(360, p.arcW) / 2 * DEG, v: p.cylH / 2, wrap: p.arcW >= 360 };
+    if (p.zoneShape === 'sphere') return { u: rr * Math.min(360, p.arcW) / 2 * DEG, v: rr * Math.min(170, p.arcH) / 2 * DEG, wrap: p.arcW >= 360 };
+    const z = zoneLim(rr); return { u: z.x, v: z.y, wrap: false };
+  }
+  function cuWorld(b) {
+    const rr = Math.max(1, b.dg + b.dOff), th = b.u / rr;
+    if (R.p.zoneShape === 'cyl') { b.x = rr * Math.sin(th); b.y = b.v; b.z = -rr * Math.cos(th); }
+    else { const ph = b.v / rr; b.x = rr * Math.cos(ph) * Math.sin(th); b.y = rr * Math.sin(ph); b.z = -rr * Math.cos(ph) * Math.cos(th); }
+  }
+  const wrapU = (u, U) => { const L = 2 * U; return ((u + U) % L + L) % L - U; };
+  // Движение по дуге: паттерн работает в координатах (u, v), прицел переводится туда же.
+  function moveCurved(list, h, dt, p) {
+    const fl = Math.hypot(fwd.x, fwd.z) || 1e-6, thc = Math.atan2(fwd.x, -fwd.z);
+    for (const b of list) {
+      const rr = Math.max(1, b.dg + b.dOff), B = cuBounds(rr), c = CX;
+      let pu = rr * thc;
+      if (B.wrap) pu = b.u + wrapU(pu - b.u, B.u);
+      const pv = p.zoneShape === 'cyl' ? rr * fwd.y / fl : rr * Math.asin(Math.max(-1, Math.min(1, fwd.y)));
+      c.dt = dt; c.p = p; c.hit = h === b; c.P.x = pu; c.P.y = pv; c.P.valid = true; c.vc.x = qd.x * rr; c.vc.y = qd.y * rr;
+      b.x = b.u; b.y = b.v;
+      const pid = b.pat || 'straight', spd = b.spd != null ? b.spd : p.speed;
+      App.PAT.step[pid](b, c);
+      b.x += b.hx * spd * dt; b.y += b.hy * spd * dt;
+      if (B.wrap) b.x = wrapU(b.x, B.u);
+      else {
+        const bx = Math.max(0, B.u - b.r);
+        if (b.x > bx) { b.x = bx; if (b.hx > 0) b.hx = -b.hx; App.PAT.wall(b, pid, -1); }
+        if (b.x < -bx) { b.x = -bx; if (b.hx < 0) b.hx = -b.hx; App.PAT.wall(b, pid, 1); }
+      }
+      const by = Math.max(0, B.v - b.r);
+      if (b.y > by) { b.y = by; if (b.hy > 0) b.hy = -b.hy; }
+      if (b.y < -by) { b.y = -by; if (b.hy < 0) b.hy = -b.hy; }
+      b.u = b.x; b.v = b.y; cuWorld(b);
+    }
+  }
   function cuNodes() {
     const p = R.p; if (!p.gridOn) return null;
-    const z = zoneLim(R.D), out = [];
+    const z = curved() ? (b => ({ x: b.u, y: b.v }))(cuBounds(R.D)) : zoneLim(R.D), out = [];
     for (let j = 0; j < p.gridRows; j++) for (let i = 0; i < p.gridCols; i++)
       out.push({ x: -z.x + (i + 0.5) * 2 * z.x / p.gridCols, y: -z.y + (j + 0.5) * 2 * z.y / p.gridRows, i: j * p.gridCols + i });
     return out;
@@ -636,8 +706,18 @@
   function cuSpawn(b, inert) {
     const p = R.p;
     b.pat = p.move === 'static' ? 'straight' : p.move; b.spd = p.move === 'static' ? 0 : p.speed; b.r = p.rad; b.free = false;
+    b.dg = R.D; b.dOff = 0;
     spawn(b);
     b.z = -R.D;
+    if (curved()) {                    // случайная точка на дуге: подальше от других шаров и не под прицелом
+      const B = cuBounds(R.D), others = active().filter(x => x !== b && x.live), minA = Math.max(0.05, 3 * p.rad / R.D);
+      fwd.set(0, 0, 0); camera.getWorldDirection(fwd);
+      const aim = { x: fwd.x, y: fwd.y, z: fwd.z };
+      for (let i = 0; i < 30; i++) {
+        b.u = rand(-B.u, B.u) * (B.wrap ? 1 : 0.85); b.v = rand(-B.v, B.v) * 0.85; cuWorld(b);
+        if (others.every(o => angle(b, o) > minA) && angle(b, aim) > minA) break;
+      }
+    }
     const nodes = cuNodes();
     if (nodes) {                       // только в свободный узел и не туда же, где цель только что была
       const taken = new Set(balls.slice(0, p.count).filter(x => x !== b && x.live && x.node != null).map(x => x.node));
@@ -645,7 +725,8 @@
       if (!free.length) free = nodes.filter(n => !taken.has(n.i));
       if (!free.length) free = nodes;
       const n = free[Math.floor(Math.random() * free.length)];
-      b.x = n.x; b.y = n.y; b.node = n.i;
+      if (curved()) { b.u = n.x; b.v = n.y; cuWorld(b); } else { b.x = n.x; b.y = n.y; }
+      b.node = n.i;
     } else b.node = null;
     b.st = inert ? 'inert' : 'act'; b.shOn = !!p.shield && !p.inf; b.sh = b.shOn ? 1 : 0; b.shSince = 9; b.win = 0; b.shBroken = false; b.tapsLeft = 0;
   }
@@ -655,7 +736,22 @@
     R.pk = Math.max(0, R.pk + d);
     if (p.progShrink) p.rad = Math.max(Math.min(p.radMin, R.base.rad), R.base.rad * Math.pow(1 - p.shrinkPct / 100, R.pk));
     if (p.progSpeed && p.move !== 'static') p.speed = Math.min(Math.max(p.speedMax, R.base.speed), R.base.speed + p.speedStep * R.pk);
-    for (const b of balls.slice(0, p.count)) { b.r = p.rad; if (p.move !== 'static') b.spd = p.speed; }
+    for (const b of balls.slice(0, p.count)) { if (!p.sizeAnim) b.r = p.rad; if (p.move !== 'static') b.spd = p.speed; }
+  }
+  // Изменение со временем: радиус идёт к sizeTo со скоростью sizeSpeed, дистанция смещается на distDelta со скоростью distSpeed.
+  // С галочкой «…Die» цель, дошедшая до конца, считается упущенной. Возвращает true, если цель погибла.
+  function cuAnim(b, dt) {
+    const p = R.p;
+    if (p.sizeAnim) {
+      const d = p.sizeTo - b.r, st = p.sizeSpeed * dt;
+      if (Math.abs(d) <= st) { b.r = p.sizeTo; if (p.sizeDie) { cuLose(b); return true; } } else b.r += Math.sign(d) * st;
+    }
+    if (p.distAnim) {
+      const d = p.distDelta - b.dOff, st = p.distSpeed * dt;
+      if (Math.abs(d) <= st) { b.dOff = p.distDelta; if (p.distDie) { cuLose(b); return true; } } else b.dOff += Math.sign(d) * st;
+      b.dOff = Math.max(2 - b.dg, Math.min(cuDmax() - b.dg, b.dOff));
+    }
+    return false;
   }
   function cuNext(b) {                 // b отыграл: решаем, кто станет активным, и респавним b
     const p = R.p, live = balls.slice(0, p.count).filter(x => x !== b && x.live);
@@ -715,6 +811,7 @@
       if (!b.live) { b.respT -= dt; if (b.respT <= 0) { cuSpawn(b, b.nextInert); if (!b.nextInert) App.sfx.spawn(posOf(b), 0.6); } continue; }
       b.age += dt;
       if (b.st === 'inert') continue;
+      if (cuAnim(b, dt)) continue;
       const on = h === b;
       if (b.shOn) {
         if (on && p.shType === 'track') { b.sh -= dt / p.shT; b.shSince = 0; if (b.sh <= 0) cuBreak(b); }
@@ -921,6 +1018,7 @@
   let last = performance.now();
   // Движение целей по паттернам с отскоком от границ зоны (в забеге и в живом предпросмотре конструктора).
   function moveAll(list, h, dt, p, qx, qy, qv) {
+    if (curved()) return moveCurved(list, h, dt, p);
     for (const b of list) {
       const dep = -b.z, c = CX;
       c.dt = dt; c.p = p; c.hit = h === b; c.P.x = qx * dep; c.P.y = qy * dep; c.P.valid = qv; c.vc.x = qd.x * dep; c.vc.y = qd.y * dep;
@@ -993,11 +1091,15 @@
       if (pickMode()) pickTick(dt);
       if (customMode()) customTick(dt, h);
       // Плавное отдаление/приближение: оба шара едут к текущей дистанции, а не прыгают.
-      if (multi() || customMode()) { const k = 1 - Math.exp(-dt * 2.5); for (const b of list) b.z += (-R.D - b.z) * k; }
+      if (multi()) { const k = 1 - Math.exp(-dt * 2.5); for (const b of list) b.z += (-R.D - b.z) * k; }
+      if (customMode()) {                // цели плавно едут к текущей дистанции (+ своё смещение по времени)
+        const k = 1 - Math.exp(-dt * 2.5);
+        for (const b of list) { b.dg += (R.D - b.dg) * k; if (curved()) cuWorld(b); else b.z = -Math.max(1, b.dg + b.dOff); }
+      }
       // Звук трекинга
       if (shieldMode()) App.sfx.track(!!h && h.st === 'active', h && h.st === 'active' ? 1 - h.sh : 0);
       else if (corridor()) App.sfx.track(!!h, h ? 1 - h.hp : 0);
-      else if (scatterMode()) App.sfx.track(h === balls[0] && balls[0].live, 1 - balls[0].hp);
+      else if (scatterMode()) App.sfx.track(R.p.method !== 'tap' && h === balls[0] && balls[0].live, 1 - balls[0].hp);
       else if (breakMode()) App.sfx.track(p.method === 'track' && h === balls[1] && balls[1].live, 1 - balls[1].hp);
       else if (clickMode()) App.sfx.track(false);
       else if (customMode()) { const tr = h && h.st !== 'inert' && (h.shOn ? R.p.shType === 'track' : R.p.type === 'track'); App.sfx.track(!!tr, tr ? (h.shOn ? 1 - h.sh : R.p.inf ? 0.25 : 1 - h.hp) : 0); }
@@ -1013,9 +1115,10 @@
 
     // отрисовка шаров
     const h2 = shieldMode() ? hitBall(list, shRad) : customMode() ? hitBall(list, cuRad) : hitBall(list), a = 1 - Math.exp(-dt / 0.04);
+    const hov = p.hoverTap === true || p.hoverTap === '1';   // подсвечивать тап-цель под прицелом
     for (const b of balls) {
       const vis = list.includes(b);
-      b.mesh.visible = vis; b.bar.visible = vis && (corridor() || (shieldMode() && b.st !== 'inert') || (scatterMode() && b.role === 'big') || (breakMode() && b.role === 'fly') || (pickMode() && b.role === 'pick') ||
+      b.mesh.visible = vis; b.bar.visible = vis && (corridor() || (shieldMode() && b.st !== 'inert') || (scatterMode() && b.role === 'big' && p.method !== 'tap') || (breakMode() && b.role === 'fly') || (pickMode() && b.role === 'pick') ||
         (customMode() && b.st !== 'inert' && (b.shOn || b.win > 0 || (!p.inf && (p.type === 'track' || p.taps > 1)))));
       b.shield.visible = vis && ((shieldMode() && b.st === 'active') || (customMode() && b.shOn));
       if (!vis) continue;
@@ -1025,19 +1128,21 @@
         else { tmpC.copy(COL.base); tmpE.copy(EMI.base); }
       } else if (customMode()) {
         if (b.st === 'inert') { tmpC.copy(COL.inert); tmpE.copy(EMI.inert); }
-        else if (b.shOn) { tmpC.copy(COL.base); tmpE.copy(EMI.base); }
+        else if (b.shOn) { tmpC.copy(COL.base); tmpE.copy(EMI.base); if (hov && p.shType === 'tap' && h2 === b) tmpE.multiplyScalar(1.8); }
         else if (p.type === 'tap') {
           tmpC.copy(COL.tap); tmpE.copy(EMI.tap);
           if (b.win > 0) tmpE.multiplyScalar(0.6 + 0.8 * (0.5 + 0.5 * Math.sin(now / 45)));
-          if (h2 === b) tmpE.multiplyScalar(1.8);
+          if (hov && h2 === b) tmpE.multiplyScalar(1.8);
         } else { tmpC.copy(h2 === b ? COL.on : COL.base); tmpE.copy(h2 === b ? EMI.on : EMI.base); }
         if (p.life > 0 && !p.inf && b.st !== 'inert') { const fd = Math.min(1.5, p.life / 2), f = Math.max(0, Math.min(1, (b.age - (p.life - fd)) / fd)); tmpC.lerp(COL.inert, f); tmpE.lerp(EMI.inert, f); }
       } else if (pickMode() && b.col) {
         const k = b.col === 'a' ? 'pickA' : 'pickB';
         tmpC.copy(COL[k]); tmpE.copy(EMI[k]);
-        if (h2 === b) tmpE.multiplyScalar(2.2);           // подсветка под прицелом, цвет не меняется
-      } else if ((scatterMode() && b.role === 'small') || (breakMode() && b.role === 'fly' && p.method === 'tap')) {
-        tmpC.copy(COL.tap); tmpE.copy(EMI.tap); if (h2 === b) tmpE.multiplyScalar(1.8);
+        if (hov && h2 === b) tmpE.multiplyScalar(2.2);    // подсветка под прицелом (если включена), цвет не меняется
+      } else if ((scatterMode() && (b.role === 'small' || p.method === 'tap')) || (breakMode() && b.role === 'fly' && p.method === 'tap')) {
+        tmpC.copy(COL.tap); tmpE.copy(EMI.tap); if (hov && h2 === b) tmpE.multiplyScalar(1.8);
+      } else if (clickMode()) {                         // Bardoz: тап-цели не перекрашиваются, если подсветка выключена
+        const on = hov && h2 === b; tmpC.copy(on ? COL.on : COL.base); tmpE.copy(on ? EMI.on : EMI.base);
       } else { tmpC.copy(h2 === b ? COL.on : COL.base); tmpE.copy(h2 === b ? EMI.on : EMI.base); }
       if (corridor() && p.timeout > 0) {        // гаснет перед таймаутом, чтобы было видно, почему исчезнет
         const f = Math.max(0, Math.min(1, (b.age - (p.timeout - 1.5)) / 1.5));
@@ -1062,12 +1167,12 @@
         const tap = b.win > 0 || (!b.shOn && p.type === 'tap');
         const v = Math.max(0.001, b.shOn ? b.sh : b.win > 0 ? b.win / p.window : b.hp);
         b.fg.material.color.setHex(b.shOn ? HEX.shield : tap ? HEX.tap : 0x2ee6d6);
-        b.bar.position.set(b.x, b.y + p.rad * (b.shOn ? SHR + 0.4 : 1.6), b.z); b.bar.quaternion.copy(camera.quaternion); b.bar.scale.setScalar(Math.max(p.rad, 0.3) * 1.8);
+        b.bar.position.set(b.x, b.y + b.r * (b.shOn ? SHR + 0.4 : 1.6), b.z); b.bar.quaternion.copy(camera.quaternion); b.bar.scale.setScalar(Math.max(b.r, 0.3) * 1.8);
         b.fg.scale.x = v; b.fg.position.x = -(1 - v) / 2;
       }
       if (b.shield.visible) {
         const tracked = h2 === b, wob = tracked ? 1 + 0.04 * Math.sin(now / 30) : 1;
-        b.shield.position.set(b.x, b.y, b.z); b.shield.scale.setScalar(p.rad * SHR * wob);
+        b.shield.position.set(b.x, b.y, b.z); b.shield.scale.setScalar((customMode() ? b.r : p.rad) * SHR * wob);
         b.shMat.opacity = 0.12 + 0.38 * b.sh;
         b.shMat.color.copy(COL.shield); b.shMat.emissive.copy(EMI.shield).multiplyScalar(tracked ? 2.2 : 1.4);
       }

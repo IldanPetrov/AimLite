@@ -23,8 +23,9 @@
   const DEFAULTS = {
     map: 'corridor', wallD: 100, mapW: 60, mapH: 40,
     count: 2, rad: 0.5, dist: 15, gridOn: false, gridCols: 4, gridRows: 3,
-    move: 'wander', speed: 4, react: 1, zoneW: 50, zoneH: 20,
-    type: 'track', inf: false, ttk: 1, taps: 1, regen: false, regenRate: 0.5, regenDelay: 0.5,
+    move: 'wander', speed: 4, react: 1, zoneShape: 'plane', zoneW: 50, zoneH: 20, arcW: 180, cylH: 10, arcH: 60,
+    type: 'track', inf: false, ttk: 1, taps: 1, regen: false, regenRate: 0.5, regenDelay: 0.5, hoverTap: false,
+    sizeAnim: false, sizeTo: 0.15, sizeSpeed: 0.15, sizeDie: true, distAnim: false, distDelta: -20, distSpeed: 5, distDie: true,
     shield: false, shType: 'track', shT: 0.5, shTaps: 2, shRegen: true, shRegenRate: 1, shRegenDelay: 0.3, window: 0,
     winTaps: 0, oneActive: false, life: 0, respawn: 0, penalty: 0, missBreak: false,
     progDist: false, distStep: 2, distMax: 60, progShrink: false, shrinkPct: 4, radMin: 0.15, progSpeed: false, speedStep: 0.4, speedMax: 12
@@ -43,8 +44,11 @@
     { k: 'gridRows', sec: 'grid', label: 'Строк', min: 1, max: 12, step: 1, show: p => p.gridOn },
     { k: 'speed', sec: 'mv', label: 'Скорость, м/с', min: 0.5, max: 15, step: 0.5, show: p => p.move !== 'static' },
     { k: 'react', sec: 'mv', label: 'Реакция на мышь', min: 0.1, max: 5, step: 0.1, show: p => REACTIVE.includes(p.move) },
-    { k: 'zoneW', sec: 'mv', label: 'Зона по ширине, °', min: 5, max: 120, step: 5 },
-    { k: 'zoneH', sec: 'mv', label: 'Зона по высоте, °', min: 3, max: 80, step: 1 },
+    { k: 'zoneW', sec: 'mv', label: 'Зона по ширине, °', min: 5, max: 120, step: 5, show: p => p.zoneShape === 'plane' },
+    { k: 'zoneH', sec: 'mv', label: 'Зона по высоте, °', min: 3, max: 80, step: 1, show: p => p.zoneShape === 'plane' },
+    { k: 'arcW', sec: 'mv', label: 'Угол слева направо, ° (360 — по кругу)', min: 10, max: 360, step: 10, show: p => p.zoneShape !== 'plane' },
+    { k: 'cylH', sec: 'mv', label: 'Высота зоны, м', min: 1, max: 60, step: 1, show: p => p.zoneShape === 'cyl' },
+    { k: 'arcH', sec: 'mv', label: 'Угол сверху вниз, °', min: 5, max: 170, step: 5, show: p => p.zoneShape === 'sphere' },
     { k: 'ttk', sec: 'hp', label: 'Трекинг до убийства, с', min: 0.1, max: 10, step: 0.1, show: p => p.type === 'track' && !p.inf },
     { k: 'taps', sec: 'hp', label: 'Тапов до убийства', min: 1, max: 10, step: 1, show: p => p.type === 'tap' },
     { k: 'regenRate', sec: 'hp', label: 'Реген, доля HP в секунду', min: 0.05, max: 3, step: 0.05, show: p => p.regen && !p.inf },
@@ -55,6 +59,10 @@
     { k: 'shRegenDelay', sec: 'sh', label: 'Реген щита через, с', min: 0, max: 5, step: 0.1, show: p => p.shield && p.shRegen },
     { k: 'window', sec: 'sh', label: 'Окно на добивание после щита, с (0 — без ограничения)', min: 0, max: 5, step: 0.1, show: p => p.shield },
     { k: 'winTaps', sec: 'sh', label: 'Тапов на добивание после щита (0 — без ограничения)', min: 0, max: 10, step: 1, show: p => p.shield && p.type === 'tap' },
+    { k: 'sizeTo', sec: 'anim', label: 'Радиус в конце, м', min: 0.05, max: 4, step: 0.05, show: p => p.sizeAnim },
+    { k: 'sizeSpeed', sec: 'anim', label: 'Скорость изменения радиуса, м/с', min: 0.02, max: 3, step: 0.01, show: p => p.sizeAnim },
+    { k: 'distDelta', sec: 'anim', label: 'Сдвиг дистанции, м (минус — приближается)', min: -100, max: 100, step: 1, show: p => p.distAnim },
+    { k: 'distSpeed', sec: 'anim', label: 'Скорость сдвига, м/с', min: 0.5, max: 30, step: 0.5, show: p => p.distAnim },
     { k: 'life', sec: 'rl', label: 'Время жизни цели, с (0 — без ограничения)', min: 0, max: 30, step: 0.5, show: p => !p.inf },
     { k: 'respawn', sec: 'rl', label: 'Задержка появления новой цели, с', min: 0, max: 3, step: 0.1 },
     { k: 'penalty', sec: 'rl', label: 'Штраф за промах, очков', min: 0, max: 5, step: 0.5, show: hasTap },
@@ -65,8 +73,9 @@
     { k: 'speedStep', sec: 'pg', label: 'Ускорять на, м/с за убийство', min: 0.1, max: 3, step: 0.1, show: p => p.progSpeed && p.move !== 'static' },
     { k: 'speedMax', sec: 'pg', label: 'Не быстрее, м/с', min: 1, max: 25, step: 0.5, show: p => p.progSpeed && p.move !== 'static' }
   ];
-  const ENUMS = { map: MAPS.map(m => m.id), move: MOVES.map(m => m[0]), type: ['track', 'tap'], shType: ['track', 'tap'] };
-  const BOOLS = ['inf', 'regen', 'shield', 'shRegen', 'oneActive', 'missBreak', 'gridOn', 'progDist', 'progShrink', 'progSpeed'];
+  const ZONES = [['plane', 'Плоскость', 'Стенка на дистанции'], ['cyl', 'Цилиндр', 'Дуга вокруг тебя: угол и высота'], ['sphere', 'Сфера', 'Участок сферы: углы по горизонтали и вертикали']];
+  const ENUMS = { map: MAPS.map(m => m.id), move: MOVES.map(m => m[0]), type: ['track', 'tap'], shType: ['track', 'tap'], zoneShape: ZONES.map(z => z[0]) };
+  const BOOLS = ['inf', 'regen', 'shield', 'shRegen', 'oneActive', 'missBreak', 'gridOn', 'progDist', 'progShrink', 'progSpeed', 'hoverTap', 'sizeAnim', 'sizeDie', 'distAnim', 'distDie'];
 
   // Приводит любые входные данные (в том числе из чужого кода сценария) к допустимым параметрам.
   function sanitize(src) {
@@ -90,6 +99,8 @@
     { name: 'Танки', d: 'Два шара с регеном, убийство отодвигает цели', p: { count: 2, move: 'hybrid', type: 'track', ttk: 1.2, regen: true, regenRate: 0.5, dist: 10, progDist: true, distStep: 2.5, distMax: 80 } },
     { name: 'Броня', d: 'Щит снимается тапами, ядро — трекингом', p: { map: 'hall', count: 1, move: 'strafe', speed: 5, type: 'track', ttk: 0.8, shield: true, shType: 'tap', shTaps: 3, shRegen: true, dist: 20 } },
     { name: 'Таймер', d: 'Шары живут 2 с, бей тапом пока не исчезли', p: { map: 'tunnel', count: 4, move: 'wander', speed: 3, type: 'tap', taps: 1, life: 2, dist: 25, rad: 0.45, penalty: 0.5 } },
+    { name: 'Сфера 360°', d: 'Трекинг цели, которая облетает тебя по кругу', p: { map: 'void', count: 1, move: 'wander', speed: 4, type: 'track', inf: true, dist: 12, rad: 0.6, zoneShape: 'sphere', arcW: 360, arcH: 60 } },
+    { name: 'Тающие цели', d: 'Шар уменьшается и исчезает — успей дотрекать', p: { count: 2, move: 'wander', speed: 3, type: 'track', ttk: 0.8, dist: 15, rad: 0.9, sizeAnim: true, sizeTo: 0.15, sizeSpeed: 0.18, sizeDie: true } },
     { name: 'Нарастание', d: 'Каждое убийство: шар меньше и быстрее, ошибка откатывает', p: { map: 'hall', count: 1, move: 'hybrid', speed: 3, type: 'track', ttk: 0.7, dist: 18, rad: 0.7, progShrink: true, shrinkPct: 5, radMin: 0.2, progSpeed: true, speedStep: 0.5, speedMax: 12, life: 6 } }
   ];
 
@@ -102,10 +113,12 @@
     bits.push(`${p.count} ${p.count === 1 ? 'шар' : p.count < 5 ? 'шара' : 'шаров'} ${n(p.rad)} м на ${n(p.dist)} м`);
     if (p.gridOn) bits.push(`сетка ${p.gridCols}×${p.gridRows}`);
     bits.push(p.move === 'static' ? 'статичные' : `${moveName(p.move).toLowerCase()}, ${n(p.speed)} м/с`);
-    bits.push(`зона ${n(p.zoneW)}×${n(p.zoneH)}°`);
+    bits.push(p.zoneShape === 'cyl' ? `цилиндр ${n(p.arcW)}°, высота ${n(p.cylH)} м` : p.zoneShape === 'sphere' ? `сфера ${n(p.arcW)}×${n(p.arcH)}°` : `зона ${n(p.zoneW)}×${n(p.zoneH)}°`);
     if (p.shield && !p.inf) bits.push(`щит: ${p.shType === 'track' ? `${n(p.shT)} с трекинга` : `${p.shTaps} тап.`}${p.shRegen ? ', реген' : ''}${p.window > 0 ? `, окно ${n(p.window)} с` : ''}${p.winTaps > 0 && p.type === 'tap' ? `, ${p.winTaps} тап. на добивание` : ''}`);
     bits.push(p.type === 'track' ? (p.inf ? 'бесконечное HP' : `${n(p.ttk)} с трекинга`) : `${p.taps} тап.`);
     if (p.regen && !p.inf) bits.push(`реген ${n(p.regenRate)}/с`);
+    if (p.sizeAnim) bits.push(`радиус → ${n(p.sizeTo)} м за ${n(Math.abs(p.sizeTo - p.rad) / p.sizeSpeed)} с${p.sizeDie ? ', потом исчезает' : ''}`);
+    if (p.distAnim) bits.push(`${p.distDelta < 0 ? 'приближается' : 'отдаляется'} на ${n(Math.abs(p.distDelta))} м за ${n(Math.abs(p.distDelta) / p.distSpeed)} с${p.distDie ? ', потом исчезает' : ''}`);
     if (p.oneActive && p.count > 1) bits.push('активна одна цель');
     if (p.life > 0 && !p.inf) bits.push(`живут ${n(p.life)} с`);
     if (p.penalty > 0 && hasTap(p)) bits.push(`штраф ${n(p.penalty)}`);
@@ -142,7 +155,7 @@
     } catch (e) { return null; }
   }
 
-  App.CREATOR = { MAPS, MOVES, REACTIVE, DEFAULTS, NUM, TEMPLATES, sanitize, describe, unit, hasTap, mapOf, encode, decode, toScenario, list };
+  App.CREATOR = { MAPS, MOVES, ZONES, REACTIVE, DEFAULTS, NUM, TEMPLATES, sanitize, describe, unit, hasTap, mapOf, encode, decode, toScenario, list };
   App.allScenarios = () => App.SCENARIOS.concat(list());
   App.findScenario = id => App.allScenarios().find(s => s.id === id) || null;
 })();
