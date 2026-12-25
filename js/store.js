@@ -14,6 +14,13 @@ window.App = window.App || {};
     colors: {},                                       // свои цвета шаров (ключи App.BALL_COLORS)
     custom: [],                                       // сценарии из конструктора: [{ id, name, params, dur }]
     video: { grid: 'tex', gridA: 0.7, aa: true, scale: 1, aniso: 8 },   // сетка, её яркость, MSAA, масштаб рендера, анизотропия
+    keys: { restart: 'KeyR', quit: 'KeyQ', end: 'KeyE', start: 'Enter' },   // горячие клавиши (KeyboardEvent.code)
+    calib: {},                                        // калибровка уровней: { scenarioId: { levelId: params } }
+    calibMode: false,                                 // режим калибровки уровней (Настройки → Разработчику)
+    openCat: null,                                    // открытая категория в списке (открыта только одна)
+    fav: [],                                          // избранные сценарии (id)
+    playlists: [],                                    // [{ id, name, items: [{ s, l, n, dur }] }]
+    over: {},                                         // правки встроенных сценариев: { id: { name, desc, cat } }
     runs: []                                          // история забегов
   };
   const clone = o => JSON.parse(JSON.stringify(o));
@@ -27,8 +34,11 @@ window.App = window.App || {};
     s.xh = Object.assign({}, DEF.xh, s.xh);
     s.sel = Object.assign({}, DEF.sel, s.sel);
     s.video = Object.assign({}, DEF.video, s.video);
+    s.keys = Object.assign({}, DEF.keys, s.keys);
     if (!Array.isArray(s.runs)) s.runs = [];
     if (!Array.isArray(s.custom)) s.custom = [];
+    if (!Array.isArray(s.fav)) s.fav = [];
+    if (!Array.isArray(s.playlists)) s.playlists = [];
     return s;
   }
 

@@ -24,13 +24,14 @@ Scripts share one global `App`. Load order in `index.html` matters:
 | `js/flick.js` | Pure math, no Three.js: `App.FLICK.pick` (which target a flick is going to), `App.FLICK.evaluate` (straightness, over/under-flick, stop, speed profiles), `App.FLICK.verdict`. |
 | `js/audio.js` | Web Audio synthesis, no audio files. `App.SOUNDS` (events → variants shown in settings), `App.sfx.*`. Spatial sounds via HRTF `PannerNode`; the listener follows the camera. |
 | `js/game.js` | Scene, corridor arena, ball pool, input, per-mode logic, scoring, HUD, pause. Public API: `App.game.start/preview/resume/restart/quit/end/setBest/setRank/isRunning`. |
-| `js/ui.js` | Menu (scenario list, detail, levels, user preset editor, duration chips), stats tab, settings (mouse, crosshair, sounds). `App.ui.show(result)/hide/pause/msg`. |
+| `js/ui.js` | Menu UI: sidebar (`sideHtml`: categories + search / settings section links / stats summary) and main area (`viewDetail`, `viewResults`, `viewStats`, `viewSettings`, `creatorHtml`, `editorHtml`). Confirmations go through `confirmModal(text, yes, act)` — never inline. Hotkeys: `st.keys` (`KEY_ACTIONS`), menu/pause/results keys handled in the `keydown` listener here; restart during a run in `game.js`. `App.ui.show(result)/hide/pause/pauseMsg/msg` (msg = toast). |
 
 ### Core conventions
 
 - **Grid rendering.** Walls use `surf()`: with `st.video.grid === 'tex'` each surface gets a clone of one mip-mapped, anisotropic grid tile (`gridTile()`, 10 m with 2 m sub-cells) with `repeat/offset` so lines sit on multiples of the tile. Don't add thin `LineSegments` grids for new maps — they shimmer at distance; draw lines only in the `useLines()` branch. Video options live in `App.state.video` (`grid`, `gridA`, `aa`, `scale`, `aniso`); MSAA is fixed at context creation (`App.game.msaa`), the rest apply live via `App.game.applyVideo()`.
 - **Creator preview.** `App.game.preview(sc, lvl, { live, zone, shift })`: `live` runs `moveAll()` while idle, `zone` shows `zoneViz` (red zone plane, grid nodes from `cuNodes()`, progression limit), `shift` offsets the camera view (`setViewOffset`) so the scene centres left of the side panel. `start()` clears the shift.
 - **Maps and bounds.** `buildArena({ map, len, hw, hh, frame })` draws a themed map (box/corridor/hall, tunnel, wall, field, void) and sets `BX, BY` — the half-extents where targets may fly. `zoneLim()` and wall bounces use them, never the constant `C` directly.
+- **Countdown freeze.** `mousemove` is ignored while `R.phase === 'count'` (start and resume), so players can't pre-aim during the countdown.
 - **Hover highlight.** Tap targets don't change colour/glow under the crosshair unless `p.hoverTap` is on (`'1'` in presets, `true` in the creator). Tracking targets always turn `on`.
 - **Colours.** Never hard-code target colours in `game.js`: use `COL`/`EMI`/`HEX[key]` (filled by `applyColors()` from settings). Add a new key to `App.BALL_COLORS` if a mode needs one.
 - **Units.** World units are metres. The player sits at the origin looking down `-Z`. Targets live on a plane at depth `dist` (or `R.D` in distance-progression modes). Movement zones are given in **degrees** (`zoneW × zoneH`) and converted per depth by `zoneLim(depth)`, capped by the corridor walls (`C = 25` → 50×50 m corridor).
@@ -51,9 +52,15 @@ Scripts share one global `App`. Load order in `index.html` matters:
 
 ## Data model
 
+- Categories: `App.CATEGORIES` (`scenarios.js`); every scenario has `cat`. Tracking = one target at a time. User scenarios carry `cat` too (default `mine`).
+- Built-in overrides: `App.state.over[id] = { name, desc, cat }`, applied by `App.applyOverrides()` (originals kept in `sc._orig`).
+- Copies of built-ins with their own logic: `App.state.custom` entries with `base: <built-in id>` and raw `params` over the base's normal level (`CR.toScenario` builds a scenario of the base's `kind`; edited with the PARAMS editor, `editor.copyId`). Creator-engine built-ins are copied as ordinary creator scenarios.
+- Favorites `App.state.fav` (ids); playlists `App.state.playlists = [{ id: 'pl-…', name, items: [{ s, l, n, dur }] }]`. A running playlist lives only in `PL` inside `ui.js` (`plStart/plRun/plNext`, results screen shows `plBar()`).
+- Sidebar accordion: one open group `App.state.openCat` (`fav`, `pl` or a category id).
+- Level calibration: `App.state.calib[scenarioId][levelId]` is merged over the level in `App.scenParams`. Enabled by `st.calibMode`; exported with custom scenarios as JSON from Settings → Разработчику. To bake calibration into defaults, copy the values into `levels` in `scenarios.js` (for `custom`-kind built-ins, into the `trk()/cu()` params or levels).
+
 - `App.state.presets[scenarioId] = [{ id: 'u-…', name, params, dur, learn }]` — user-saved modes. The preset `id` is used as the level id in runs, so each preset has its own records. Editing params/duration/tracked options (compared by value in `presetChanged`) asks to delete that preset's runs; renaming keeps them.
 - Rated duration: standard levels 60 s, presets `preset.dur`. Selected duration per `scenario:level` in `App.state.durBy`; copied to `App.state.dur` on start (`0` = unlimited, never ranked).
-- Scenarios sharing a `pack` (the Tracking patterns) are separate scenario ids (separate stats and presets) shown as one menu entry with pattern chips.
 
 ## Scenario kinds (`sc.kind`)
 
@@ -67,7 +74,7 @@ Scripts share one global `App`. Load order in `index.html` matters:
 | `pick` | Color Pick: centre tap → static blue + red balls; hit blue within `window × winStep^k` s (≥ `winMin`). |
 | `scatter` | Big ball (tracking HP, or one tap with `method: 'tap'`) splits into two small balls (`smallRad`, `smallSpeed`) to tap within `smallLife` s. Scatter Shot: (`method: 'tap'`, `smallSpeed: 0`: static, small balls appear `near` m from the big one). `missBreak: '1'` — a miss loses the nearest small ball. |
 | `breakaway` | Centre tap → a ball flies straight from a random point (`pat: 'straight'`, `free`). `method`: `track` (kill by `ttk` s of tracking) or `tap` (one click); lifetime `life`. The trajectory is chosen so it never reaches a wall within its lifetime. Adaptive `R.k`: `adapt: 'speed'` ×(1+0.12k), `'precision'` radius ×0.88^k. |
-| `custom` | Built-in tracking exercises (`trk()` in `scenarios.js`, params via `App.CREATOR.sanitize`, normal levels) and user scenarios from the creator. User scenario (`App.state.custom`, ids `c-…`, one level `normal`, rated duration `dur`). Per ball: `hp`, shield `sh`/`shOn`/`shBroken`, `since`/`shSince` (seconds without damage, for regen), `win` (finishing window after the shield breaks), `st` `act`/`inert` (`oneActive`). Tap layers lose `1/taps` per click, tracking layers `dt/seconds`. Zone shapes: `p.zoneShape` `plane` | `cyl` | `sphere`; curved zones keep logical `b.u, b.v` (metres along the surface) and radius `b.dg + b.dOff`, `moveCurved()` runs patterns in (u, v) and `cuWorld()` converts to x, y, z; `arcW ≥ 360` wraps. Time-based change: `cuAnim()` moves `b.r` toward `sizeTo` and `b.dOff` toward `distDelta`, `sizeDie`/`distDie` lose the target at the end. Hit tests use per-ball `b.r`. Grid spawns: `cuNodes()` (cell centres of the zone), `b.node`. Progression level `R.pk` (+1 per kill, −1 per lost target) drives `progDist` (R.D), `progShrink` (R.p.rad from `R.base.rad`) and `progSpeed` (R.p.speed) in `cuProgress()`. `winTaps` → `b.tapsLeft` after the shield breaks; `missBreak` loses the target nearest to the crosshair. Score: `% on target` if `inf`, else kills − penalty × misses. Arena from `p.map` (see `buildArena`). |
+| `custom` | Built-in tracking exercises (`trk()` in `scenarios.js`, params via `App.CREATOR.sanitize`, normal levels) and user scenarios from the creator. User scenario (`App.state.custom`, ids `c-…`, one level `normal`, rated duration `dur`). Per ball: `hp`, shield `sh`/`shOn`/`shBroken`, `since`/`shSince` (seconds without damage, for regen), `win` (finishing window after the shield breaks), `st` `act`/`inert` (`oneActive`). Tap layers lose `1/taps` per click, tracking layers `dt/seconds`. Zone shapes: `p.zoneShape` `plane` | `cyl` | `sphere`; curved zones keep logical `b.u, b.v` (metres along the surface) and radius `b.dg + b.dOff`, `moveCurved()` runs patterns in (u, v) and `cuWorld()` converts to x, y, z; `arcW ≥ 360` wraps. Time-based change: `cuAnim()` moves `b.r` toward `sizeTo` and `b.dOff` toward `distDelta`, `sizeDie`/`distDie` lose the target at the end. Hit tests use per-ball `b.r`. Wave respawn: `waveRespawn` keeps dead targets hidden until all are gone, then `R.waveT = waveDelay` respawns all (`customTick`). Per-spawn variation: `b.rk`/`b.sk` from `radVar`/`speedVar`. Grid spawns: `cuNodes()` (cell centres of the zone), `b.node`. Progression level `R.pk` (+1 per kill, −1 per lost target) drives `progDist` (R.D), `progShrink` (R.p.rad from `R.base.rad`) and `progSpeed` (R.p.speed) in `cuProgress()`. `winTaps` → `b.tapsLeft` after the shield breaks; `missBreak` loses the target nearest to the crosshair. Score: `% on target` if `inf`, else kills − penalty × misses. Arena from `p.map` (see `buildArena`). |
 
 ### Bardoz Learning analysis (`js/flick.js`)
 
@@ -84,13 +91,13 @@ Samples `[t, x, y, v°/s]` on the target plane, one per frame.
 
 **A scenario using an existing kind** — append an object to `SCENARIOS` in `scenarios.js`:
 ```js
-{ id: 'my-id', group: 'Сценарии', kind: 'click', targets: 6, name: '…', desc: '…',
+{ id: 'my-id', cat: 'sswitch', kind: 'click', targets: 6, name: '…', desc: '…',
   common: { dist: 40, count: 6, penalty: 1, spreadX: 0.28, spreadY: 0.14 },
   levels: { easy: { rad: 0.45 }, normal: { rad: 0.35 }, hard: { rad: 0.25 } } }
 ```
 Every parameter the kind reads must exist in `common` or in each level.
 
-**A movement pattern** — add `step.myPattern = (b, c) => { … }` in `patterns.js` (read `c = { dt, p, hit, P, vc }`, set `b.hx, b.hy`), then add `single('p-my', 'myPattern', 'Название', 'Описание')` to `SCENARIOS` to get it into the Tracking pack.
+**A movement pattern** — add `step.myPattern = (b, c) => { … }` in `patterns.js` (read `c = { dt, p, hit, P, vc }`, set `b.hx, b.hy`), then add it to `MOVES` in `custom.js` and, for a built-in exercise, a `trk('trk-my', 'Название', 'Описание', { move: 'myPattern' })` entry to `SCENARIOS`. A built-in on the creator engine with any category: `cu(id, cat, name, desc, params, levels)`.
 
 **A new kind** — add an `xxxMode()` predicate next to the others in `game.js`; handle it in `active()`, `setup()`, the `mousedown` handler, the run section of `loop()` (an `xxxTick(dt, h)` function), visuals (colour/bar), HUD text, `nowScore()/nowAcc()` and `finish()`. In `ui.js`: `unit()`, `paramSummary()`, the result line in `renderDetail()`. Describe new parameters in `PARAMS` with `only: [kinds]` so they show up in the preset editor.
 

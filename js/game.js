@@ -705,7 +705,9 @@
   }
   function cuSpawn(b, inert) {
     const p = R.p;
-    b.pat = p.move === 'static' ? 'straight' : p.move; b.spd = p.move === 'static' ? 0 : p.speed; b.r = p.rad; b.free = false;
+    // разброс размера и скорости у каждой новой цели (radVar / speedVar, ± %)
+    b.rk = 1 + rand(-1, 1) * (p.radVar || 0) / 100; b.sk = 1 + rand(-1, 1) * (p.speedVar || 0) / 100;
+    b.pat = p.move === 'static' ? 'straight' : p.move; b.spd = p.move === 'static' ? 0 : p.speed * b.sk; b.r = p.rad * b.rk; b.free = false;
     b.dg = R.D; b.dOff = 0;
     spawn(b);
     b.z = -R.D;
@@ -736,7 +738,7 @@
     R.pk = Math.max(0, R.pk + d);
     if (p.progShrink) p.rad = Math.max(Math.min(p.radMin, R.base.rad), R.base.rad * Math.pow(1 - p.shrinkPct / 100, R.pk));
     if (p.progSpeed && p.move !== 'static') p.speed = Math.min(Math.max(p.speedMax, R.base.speed), R.base.speed + p.speedStep * R.pk);
-    for (const b of balls.slice(0, p.count)) { if (!p.sizeAnim) b.r = p.rad; if (p.move !== 'static') b.spd = p.speed; }
+    for (const b of balls.slice(0, p.count)) { if (!p.sizeAnim) b.r = p.rad * (b.rk || 1); if (p.move !== 'static') b.spd = p.speed * (b.sk || 1); }
   }
   // Изменение со временем: радиус идёт к sizeTo со скоростью sizeSpeed, дистанция смещается на distDelta со скоростью distSpeed.
   // С галочкой «…Die» цель, дошедшая до конца, считается упущенной. Возвращает true, если цель погибла.
@@ -759,6 +761,11 @@
     if (p.oneActive && p.count > 1 && live.length) {
       const nxt = live[Math.floor(Math.random() * live.length)];
       nxt.st = 'act'; nxt.age = 0; inert = true; App.sfx.spawn(posOf(nxt));
+    }
+    if (p.waveRespawn && p.count > 1) {  // волна: ждём, пока исчезнут все, потом пауза и все разом
+      b.live = false; b.respT = Infinity;
+      if (!live.length) R.waveT = p.waveDelay;
+      return;
     }
     if (p.respawn > 0) { b.live = false; b.respT = p.respawn; b.nextInert = inert; }
     else { cuSpawn(b, inert); if (!inert) App.sfx.spawn(posOf(b), 0.6); }
@@ -807,6 +814,10 @@
   }
   function customTick(dt, h) {
     const p = R.p;
+    if (R.waveT >= 0) {
+      R.waveT -= dt;
+      if (R.waveT < 0) { for (let i = 0; i < p.count; i++) cuSpawn(balls[i], p.oneActive && i > 0); App.sfx.spawn(posOf(balls[0]), 0.7); }
+    }
     for (const b of balls.slice(0, p.count)) {
       if (!b.live) { b.respT -= dt; if (b.respT <= 0) { cuSpawn(b, b.nextInert); if (!b.nextInert) App.sfx.spawn(posOf(b), 0.6); } continue; }
       b.age += dt;
@@ -897,7 +908,7 @@
       learnStart({ x: 0, y: 0 }, 0, 0);
     }
     else if (customMode()) {
-      R.D = Math.min(R.p.dist, cuDmax()); R.maxD = R.D; R.pk = 0; R.base = { rad: R.p.rad, speed: R.p.speed };
+      R.D = Math.min(R.p.dist, cuDmax()); R.maxD = R.D; R.pk = 0; R.waveT = -1; R.base = { rad: R.p.rad, speed: R.p.speed };
       camera.rotation.set(0, 0, 0); camera.updateMatrixWorld();
       for (let i = 0; i < R.p.count; i++) cuSpawn(balls[i], R.p.oneActive && i > 0);
     }
@@ -1005,13 +1016,14 @@
   });
   document.addEventListener('mousemove', e => {
     if (!locked()) return;
+    if (R.phase === 'count') return;   // во время отсчёта (старт и продолжение после паузы) прицел заморожен — без преднаводки
     const r = st.mouse.vs * 0.07 * Math.PI / 180;   // Valorant: 0,07° на отсчёт при сенсе 1
     yaw -= e.movementX * r; pitch -= e.movementY * r;
     pitch = Math.max(-1.55, Math.min(1.55, pitch));
   });
   document.addEventListener('keydown', e => {
     if (!locked()) return;
-    if (e.code === 'KeyR') { setup(R.sc, R.lvl); R.phase = 'count'; R.cd = 3; R.cdShown = 0; }
+    if (e.code === ((st.keys || {}).restart || 'KeyR') && (R.phase === 'run' || R.phase === 'count')) { e.preventDefault(); setup(R.sc, R.lvl); R.phase = 'count'; R.cd = 3; R.cdShown = 0; }
   });
 
   // ---------- кадр ----------
@@ -1251,7 +1263,8 @@
     applyVideo,
     msaa: AA,
     applyColors,
-    isRunning: () => R.phase === 'run' || R.phase === 'count'
+    isRunning: () => R.phase === 'run' || R.phase === 'count',
+    phase: () => R.phase
   };
   applyView();
   requestAnimationFrame(loop);

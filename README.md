@@ -33,17 +33,24 @@
 
 ## Сценарии
 
-| Сценарий | Что тренирует |
-|---|---|
-| **Трекинг** (14 упражнений) | Плавный трекинг, Стрейфы, Реактивный трекинг, Палка, Убегающая цель, Против мыши, Разворот при попадании, Глобальный уклон — на время на цели; Трекинг 360° и Панорама 180° — цель летает вокруг игрока; Тающие цели, Наплыв, Два слоя, Три цели — цели с HP, счёт по убийствам. |
-| **Коридор: 2 шара** | Трекинг двух шаров с HP. Убил — следующий дальше, вплоть до 80 м. |
-| **Switch Track Verified** | Два шара: один под щитом, второй неуязвим. Трекингом снимаешь щит, у тебя 1 с на тап по ядру. Попал — цели дальше, промах или опоздание — ближе. |
-| **Bardoz** | 6 маленьких статичных шаров на 40 м, переключение и точный клик. Промах ломает ближайший шар. |
-| **Bardoz Learning** | Bardoz с разбором каждого флика: на какую цель пошёл, ровно ли по прямой, перелёт или недолёт, профиль скорости (Next Target Impulse / Precise Flick), цветной трейс мыши. |
-| **Color Pick** | Шар в центре синий или красный — тапни его, потом сбей шар того же цвета. Чем лучше, тем меньше времени на выбор. |
-| **Scatter Track** | Большой шар трекаешь, из него вылупляются два маленьких — их тапаешь. |
-| **Scatter Shot** | То же, но всё неподвижно: большой сбиваешь тапом, маленькие появляются рядом. |
-| **Breakaway** (4 варианта) | Тапни центр — где-то появляется шар и улетает по прямой. Дотрекать или зафликать. Сложность растёт по скорости или по размеру. |
+37 встроенных сценариев в семи категориях. У каждого три уровня (лёгкий, средний, сложный), свои рекорды и можно сохранить свой режим.
+
+| Категория | Что это | Сценарии |
+|---|---|---|
+| **Tracking** | В каждый момент одна цель — держи прицел на ней | Плавный трекинг, Стрейфы, Реактивный трекинг, Палка, Убегающая цель, Против мыши, Разворот при попадании, Глобальный уклон, Трекинг 360°, Панорама 180°, Тающая цель, Наплыв, Два слоя |
+| **Static Flicks** | Крупные неподвижные цели: скорость и реакция | Gridshot, Sixshot, Reflex, Волна |
+| **Static Switch** | Точный перевод между неподвижными целями | Bardoz, Bardoz Learning (разбор каждого флика), Микрофлик, Широкие переводы |
+| **Dynamic Switch** | Движущиеся цели на тап | Плывущие цели, Стрейф-тапы, Breakaway Flick · Speed / Precision |
+| **Dynamic Switch Tracking** | Несколько движущихся целей, убиваешь трекингом | Коридор: 2 шара, Три цели, Трекинг волнами, Breakaway Track · Speed / Precision |
+| **Dynamic Lock** | Трекингом снимаешь щит, тапом добиваешь | Switch Track Verified, Тройной лок |
+| **Arcade** | Реакция и решения | Color Pick, Scatter Track, Scatter Shot, Сжимающиеся цели |
+
+Свои сценарии из конструктора можно положить в любую категорию. Любой встроенный сценарий можно скопировать кнопкой «Копия» и менять как свой.
+
+## Избранное и плейлисты
+
+- **★ Избранное** — звёздочка в карточке сценария, группа появляется вверху списка.
+- **Плейлисты** — очередь сценариев: у каждого пункта уровень, длительность и число повторов, порядок меняется стрелками. «Запустить» играет всё подряд; после каждого забега — итоги и «Дальше» (Enter), в конце — таблица по всему плейлисту. Сценарий добавляется в плейлист из своей карточки — «В плейлист…».
 
 ## Конструктор сценариев
 
@@ -52,7 +59,7 @@
 | Раздел | Что настраивается |
 |---|---|
 | Карта | Коридор 50×50, Зал 100×30, Коробка со своими размерами, Тоннель, Стена, Поле, Космос; расстояние до дальней стены |
-| Цели | Число шаров (1–6), радиус, дистанция, «активна одна цель» (остальные серые, как в Switch Track) |
+| Цели | Число шаров (1–6), радиус и разброс радиуса, дистанция, «активна одна цель» (остальные серые, как в Switch Track), возрождение волнами с паузой |
 | Сетка появления | Столбцы × строки: цели встают только в центры свободных клеток (как в Gridshot) |
 | Движение | Статичные или паттерн: стрейфы, плавный рандом, гибрид, палка, убегает от прицела, против мыши, разворот при попадании, глобальный уклон; скорость, реакция |
 | Форма зоны | Плоскость (ширина и высота в градусах), цилиндр (угол слева направо и высота), сфера (углы по горизонтали и вертикали); 360° — замкнутый круг вокруг игрока |
@@ -83,11 +90,23 @@ python -m http.server 8000
 
 ## Управление
 
-- **Старт** — браузер захватывает мышь (там, где поддерживается, без ускорения ОС).
-- **Esc** — пауза: продолжить, начать заново, завершить с итогом или выйти в меню.
-- **R** — начать забег заново.
+| Клавиша | Где | Что делает |
+|---|---|---|
+| **Enter** | меню сценария | старт |
+| **R** | в забеге, в паузе, на экране итогов | заново |
+| **Esc** | в забеге / в паузе | пауза / продолжить |
+| **E** | в паузе | завершить с итогом |
+| **Q** | в паузе | выйти в меню |
+| **↑ / ↓** | меню | предыдущий / следующий сценарий |
+| **1 / 2 / 3** | меню | лёгкий / средний / сложный |
+
+Enter, R, E и Q переназначаются в «Настройки → Горячие клавиши». Во время отсчёта (на старте и после паузы) прицел заморожен — навестись заранее нельзя. Мышь захватывается браузером, там, где поддерживается, без ускорения ОС.
 
 Лучше играть в полноэкранном режиме (F11).
+
+## Редактор встроенных сценариев
+
+«Настройки → Разработчику → Режим редактора встроенных сценариев» добавляет у встроенных сценариев кнопки «Название и категория» (имя, описание, перенос в другую группу) и «Калибровать» (параметры лёгкого, среднего и сложного уровня). Кнопка «Выгрузить калибровку и сценарии» собирает правки, калибровку, свои сценарии и плейлисты в один JSON — его можно приложить к issue или pull request, чтобы значения стали стандартными для всех.
 
 ## Где хранятся данные
 
@@ -157,10 +176,11 @@ Issues и pull requests приветствуются: новые сценари�
 **AimLite** is a lightweight browser aim trainer inspired by Aimlabs and KovaaK's. No install, no account: open `index.html` and train. The UI is in Russian.
 
 - Valorant-style sensitivity (sens × 0.07° per count), configurable FOV, raw mouse input where supported.
-- Scenarios: 14 tracking exercises (incl. 360° sphere, 180° panorama, shrinking, approaching, shielded and multi-target), two-target Corridor, Switch Track Verified (shield → tap window), Bardoz (6 static targets), Bardoz Learning (per-flick analysis: target detection, straightness corridor, over/under-flick, speed profiles, speed-colored mouse trace), Color Pick, Scatter Track, Scatter Shot, Breakaway (4 variants).
+- 37 built-in scenarios in 7 categories (Tracking, Static Flicks, Static Switch, Dynamic Switch, Dynamic Switch Tracking, Dynamic Lock, Arcade), including 13 tracking exercises (incl. 360° sphere, 180° panorama, shrinking, approaching, shielded and multi-target), two-target Corridor, Switch Track Verified (shield → tap window), Bardoz (6 static targets), Bardoz Learning (per-flick analysis: target detection, straightness corridor, over/under-flick, speed profiles, speed-colored mouse trace), Color Pick, Scatter Track, Scatter Shot, Breakaway (4 variants).
 - Easy / Normal / Hard levels plus user-saved custom modes with their own records.
 - Scenario creator: plane, cylindrical and spherical (up to 360°) zones, time-based shrink/grow and approach/retreat, 7 maps with adjustable back wall, 1–6 targets, static or any tracking pattern, tap or tracking HP, shields (tracking or tap) with regen and a finishing window, distance progression, one-active-target mode, target lifetime; templates and shareable `AIMLITE1:` codes.
 - Light, dark and gray themes (follows the system by default) and configurable target colors, including a colorblind preset.
+- Sidebar with collapsible categories and search, a dedicated results screen (score, accuracy ring, record/average deltas, fixed-size chart), modal confirmations, rebindable hotkeys (Enter/R/E/Q, Esc pauses and resumes; aim is frozen during countdowns), built-in editor mode (rename, recategorize, calibrate levels) with JSON export, favorites, playlists (ordered queue with level, duration and repeats per item), copies of any built-in scenario.
 - Video settings: shimmer-free mip-mapped grid texture (or lines/off), anisotropic filtering, render scale, MSAA. The creator shows a live preview with the spawn zone, grid nodes and progression limits.
 - Run history, score/accuracy charts, record celebration, pause, countdowns, configurable synthesized sounds with spatial spawn cues, crosshair editor, FPS meter.
 

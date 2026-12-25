@@ -63,4 +63,10 @@ test('форма зоны и анимации проходят проверку'
   assert.deepStrictEqual([p.zoneShape, p.arcW, p.arcH, p.sizeAnim, p.distDelta], ['sphere', 360, 170, true, -100]);
   assert.ok(/сфера 360×170°/.test(CR.describe(p)));
 });
+test('волны, разброс и категория в коде сценария', () => {
+  const p = CR.sanitize({ waveRespawn: true, waveDelay: 9, radVar: 120 });
+  assert.deepStrictEqual([p.waveRespawn, p.waveDelay, p.radVar], [true, 5, 80]);
+  const d = CR.decode(CR.encode({ name: 'x', dur: 60, cat: 'sflick', params: p }));
+  assert.strictEqual(d.cat, 'sflick');
+});
 console.log(`\n${n} тестов пройдено`);

@@ -22,7 +22,7 @@
 
   const DEFAULTS = {
     map: 'corridor', wallD: 100, mapW: 60, mapH: 40,
-    count: 2, rad: 0.5, dist: 15, gridOn: false, gridCols: 4, gridRows: 3,
+    count: 2, rad: 0.5, dist: 15, gridOn: false, gridCols: 4, gridRows: 3, radVar: 0, speedVar: 0, waveRespawn: false, waveDelay: 0.5,
     move: 'wander', speed: 4, react: 1, zoneShape: 'plane', zoneW: 50, zoneH: 20, arcW: 180, cylH: 10, arcH: 60,
     type: 'track', inf: false, ttk: 1, taps: 1, regen: false, regenRate: 0.5, regenDelay: 0.5, hoverTap: false,
     sizeAnim: false, sizeTo: 0.15, sizeSpeed: 0.15, sizeDie: true, distAnim: false, distDelta: -20, distSpeed: 5, distDie: true,
@@ -40,6 +40,9 @@
     { k: 'count', sec: 'tg', label: 'Число шаров', min: 1, max: 6, step: 1 },
     { k: 'rad', sec: 'tg', label: 'Радиус шара, м', min: 0.1, max: 3, step: 0.05 },
     { k: 'dist', sec: 'tg', label: 'Дистанция, м', min: 5, max: 150, step: 1 },
+    { k: 'radVar', sec: 'tg', label: 'Разброс радиуса, ± %', min: 0, max: 80, step: 5 },
+    { k: 'speedVar', sec: 'mv', label: 'Разброс скорости, ± %', min: 0, max: 80, step: 5, show: p => p.move !== 'static' },
+    { k: 'waveDelay', sec: 'rl', label: 'Пауза перед новой волной, с', min: 0, max: 5, step: 0.1, show: p => p.waveRespawn && p.count > 1 },
     { k: 'gridCols', sec: 'grid', label: 'Столбцов', min: 1, max: 12, step: 1, show: p => p.gridOn },
     { k: 'gridRows', sec: 'grid', label: 'Строк', min: 1, max: 12, step: 1, show: p => p.gridOn },
     { k: 'speed', sec: 'mv', label: 'Скорость, м/с', min: 0.5, max: 15, step: 0.5, show: p => p.move !== 'static' },
@@ -64,7 +67,7 @@
     { k: 'distDelta', sec: 'anim', label: 'Сдвиг дистанции, м (минус — приближается)', min: -100, max: 100, step: 1, show: p => p.distAnim },
     { k: 'distSpeed', sec: 'anim', label: 'Скорость сдвига, м/с', min: 0.5, max: 30, step: 0.5, show: p => p.distAnim },
     { k: 'life', sec: 'rl', label: 'Время жизни цели, с (0 — без ограничения)', min: 0, max: 30, step: 0.5, show: p => !p.inf },
-    { k: 'respawn', sec: 'rl', label: 'Задержка появления новой цели, с', min: 0, max: 3, step: 0.1 },
+    { k: 'respawn', sec: 'rl', label: 'Задержка появления новой цели, с', min: 0, max: 3, step: 0.1, show: p => !(p.waveRespawn && p.count > 1) },
     { k: 'penalty', sec: 'rl', label: 'Штраф за промах, очков', min: 0, max: 5, step: 0.5, show: hasTap },
     { k: 'distStep', sec: 'pg', label: 'Отдалять на, м за убийство', min: 0.5, max: 10, step: 0.5, show: p => p.progDist },
     { k: 'distMax', sec: 'pg', label: 'Не дальше, м', min: 10, max: 200, step: 5, show: p => p.progDist },
@@ -75,7 +78,7 @@
   ];
   const ZONES = [['plane', 'Плоскость', 'Стенка на дистанции'], ['cyl', 'Цилиндр', 'Дуга вокруг тебя: угол и высота'], ['sphere', 'Сфера', 'Участок сферы: углы по горизонтали и вертикали']];
   const ENUMS = { map: MAPS.map(m => m.id), move: MOVES.map(m => m[0]), type: ['track', 'tap'], shType: ['track', 'tap'], zoneShape: ZONES.map(z => z[0]) };
-  const BOOLS = ['inf', 'regen', 'shield', 'shRegen', 'oneActive', 'missBreak', 'gridOn', 'progDist', 'progShrink', 'progSpeed', 'hoverTap', 'sizeAnim', 'sizeDie', 'distAnim', 'distDie'];
+  const BOOLS = ['inf', 'regen', 'shield', 'shRegen', 'oneActive', 'missBreak', 'gridOn', 'progDist', 'progShrink', 'progSpeed', 'hoverTap', 'sizeAnim', 'sizeDie', 'distAnim', 'distDie', 'waveRespawn'];
 
   // Приводит любые входные данные (в том числе из чужого кода сценария) к допустимым параметрам.
   function sanitize(src) {
@@ -120,6 +123,9 @@
     if (p.sizeAnim) bits.push(`радиус → ${n(p.sizeTo)} м за ${n(Math.abs(p.sizeTo - p.rad) / p.sizeSpeed)} с${p.sizeDie ? ', потом исчезает' : ''}`);
     if (p.distAnim) bits.push(`${p.distDelta < 0 ? 'приближается' : 'отдаляется'} на ${n(Math.abs(p.distDelta))} м за ${n(Math.abs(p.distDelta) / p.distSpeed)} с${p.distDie ? ', потом исчезает' : ''}`);
     if (p.oneActive && p.count > 1) bits.push('активна одна цель');
+    if (p.waveRespawn && p.count > 1) bits.push(`волнами, пауза ${n(p.waveDelay)} с`);
+    if (p.radVar > 0) bits.push(`радиус ±${n(p.radVar)}%`);
+    if (p.speedVar > 0 && p.move !== 'static') bits.push(`скорость ±${n(p.speedVar)}%`);
     if (p.life > 0 && !p.inf) bits.push(`живут ${n(p.life)} с`);
     if (p.penalty > 0 && hasTap(p)) bits.push(`штраф ${n(p.penalty)}`);
     if (p.missBreak && hasTap(p)) bits.push('промах ломает ближайший');
@@ -132,16 +138,23 @@
   }
   const unit = p => p.inf ? '%' : p.penalty > 0 && hasTap(p) ? ' оч.' : ' уб.';
 
+  // Копия встроенного сценария со своей логикой (Bardoz, Color Pick, Switch Track…): c.base — id оригинала,
+  // c.params — его параметры поверх уровня «Средний». Такие копии редактируются списком параметров, не конструктором.
+  const cleanRaw = o => { const r = {}; for (const k in (o || {})) { const v = o[k]; if (typeof v === 'number' && isFinite(v) || typeof v === 'string' && v.length < 40 || typeof v === 'boolean') r[k] = v; } return r; };
   function toScenario(c) {
+    if (c.base) {
+      const b = (App.SCENARIOS || []).find(x => x.id === c.base);
+      if (b) return { id: c.id, base: b.id, cat: c.cat || 'mine', kind: b.kind, custom: true, targets: b.targets, name: c.name, desc: b.desc, pattern: b.pattern, common: Object.assign({}, b.common, b.levels.normal, cleanRaw(c.params)), levels: { normal: {} } };
+    }
     const p = sanitize(c.params);
-    return { id: c.id, group: 'Мои сценарии', kind: 'custom', custom: true, targets: p.count, name: c.name, desc: 'Сценарий из конструктора. Изменить его, сделать копию или поделиться кодом можно кнопками ниже.', common: p, levels: { normal: {} } };
+    return { id: c.id, cat: c.cat || 'mine', kind: 'custom', custom: true, targets: p.count, name: c.name, desc: 'Сценарий из конструктора. Изменить его, сделать копию или поделиться кодом можно кнопками ниже.', common: p, levels: { normal: {} } };
   }
   const list = () => (st.custom || []).map(toScenario);
 
   // Обмен сценариями: строка «AIMLITE1:<base64 JSON>».
   const PREFIX = 'AIMLITE1:';
   function encode(c) {
-    const json = JSON.stringify({ name: c.name, dur: c.dur, params: sanitize(c.params) });
+    const json = JSON.stringify(c.base ? { name: c.name, dur: c.dur, cat: c.cat || 'mine', base: c.base, params: cleanRaw(c.params) } : { name: c.name, dur: c.dur, cat: c.cat || 'mine', params: sanitize(c.params) });
     return PREFIX + btoa(unescape(encodeURIComponent(json)));
   }
   function decode(code) {
@@ -151,11 +164,13 @@
     try {
       const o = JSON.parse(decodeURIComponent(escape(atob(s.slice(i + PREFIX.length).replace(/\s+/g, '')))));
       const dur = [60, 120, 300].includes(+o.dur) ? +o.dur : 60;
-      return { name: String(o.name || 'Сценарий').slice(0, 40), dur, params: sanitize(o.params) };
+      const cat = typeof o.cat === 'string' ? o.cat : 'mine', name = String(o.name || 'Сценарий').slice(0, 40);
+      if (typeof o.base === 'string' && (App.SCENARIOS || []).some(x => x.id === o.base)) return { name, dur, cat, base: o.base, params: cleanRaw(o.params) };
+      return { name, dur, cat, params: sanitize(o.params) };
     } catch (e) { return null; }
   }
 
-  App.CREATOR = { MAPS, MOVES, ZONES, REACTIVE, DEFAULTS, NUM, TEMPLATES, sanitize, describe, unit, hasTap, mapOf, encode, decode, toScenario, list };
+  App.CREATOR = { MAPS, MOVES, ZONES, REACTIVE, DEFAULTS, NUM, TEMPLATES, sanitize, cleanRaw, describe, unit, hasTap, mapOf, encode, decode, toScenario, list };
   App.allScenarios = () => App.SCENARIOS.concat(list());
   App.findScenario = id => App.allScenarios().find(s => s.id === id) || null;
 })();

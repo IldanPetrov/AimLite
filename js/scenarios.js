@@ -44,7 +44,7 @@
   const SINGLE = { dist: 15, zoneW: 50, zoneH: 24 };
   const BARDOZ_LV = { easy: { rad: 0.45 }, normal: { rad: 0.35 }, hard: { rad: 0.25 } };
   const BRK = (method, adapt) => ({ dist: 20, zoneW: 70, zoneH: 30, method, adapt, ttk: 0.5, react: 1 });
-  const brk = (id, method, adapt, name, desc) => ({ id, group: 'Breakaway', kind: 'breakaway', targets: 1, name, desc, common: BRK(method, adapt),
+  const brk = (id, method, adapt, name, desc) => ({ id, kind: 'breakaway', targets: 1, name, desc, common: BRK(method, adapt),
     levels: method === 'track'
       ? { easy: { speed: 6, rad: 0.5, life: 1.8 }, normal: { speed: 8, rad: 0.4, life: 1.3 }, hard: { speed: 10, rad: 0.32, life: 1 } }
       : { easy: { speed: 6, rad: 0.5, life: 1 }, normal: { speed: 8, rad: 0.4, life: 0.7 }, hard: { speed: 10, rad: 0.32, life: 0.5 } } });
@@ -52,7 +52,8 @@
   // (бесконечное HP) или убийства, если у цели есть HP. id p-* сохранены от прежнего режима «Трекинг» — рекорды не теряются.
   const CR = App.CREATOR;
   const TLV = { easy: { speed: 3, rad: 0.6, react: 0.7 }, normal: { speed: 4, rad: 0.5, react: 1 }, hard: { speed: 5.5, rad: 0.4, react: 1.4 } };
-  const trk = (id, name, desc, p, levels) => ({ id, group: 'Трекинг', kind: 'custom', targets: p.count || 1, name, desc,
+  const cu = (id, cat, name, desc, p, levels) => ({ id, cat, kind: 'custom', targets: p.count || 1, name, desc, common: CR.sanitize(Object.assign({ map: 'corridor' }, p)), levels });
+  const trk = (id, name, desc, p, levels) => ({ id, cat: 'tracking', kind: 'custom', targets: p.count || 1, name, desc,
     common: CR.sanitize(Object.assign({ count: 1, type: 'track', inf: true, map: 'corridor', dist: 15, zoneW: 50, zoneH: 24 }, p)), levels: levels || TLV });
 
   const SCENARIOS = [
@@ -69,7 +70,7 @@
       { easy: { speed: 3, rad: 0.7, react: 0.7 }, normal: { speed: 4.5, rad: 0.55, react: 1 }, hard: { speed: 6, rad: 0.45, react: 1.4 } }),
     trk('trk-pano', 'Панорама 180°', 'Шар стрейфит по дуге 180° вокруг тебя на одной высоте. Длинные горизонтальные проводки с резкими сменами стороны.', { map: 'field', move: 'strafe', dist: 14, zoneShape: 'cyl', arcW: 180, cylH: 6 },
       { easy: { speed: 5, rad: 0.6, react: 0.7 }, normal: { speed: 6.5, rad: 0.5, react: 1 }, hard: { speed: 8, rad: 0.4, react: 1.4 } }),
-    trk('trk-melt', 'Тающие цели', 'Два шара с HP, каждый появляется большим и уменьшается, пока не исчезнет. Успей дотрекать, пока он ещё крупный. Счёт — убийства.', { count: 2, inf: false, ttk: 0.8, move: 'wander', sizeAnim: true, sizeTo: 0.12, sizeDie: true },
+    trk('trk-melt', 'Тающая цель', 'Шар с HP появляется большим и уменьшается, пока не исчезнет. Успей дотрекать, пока он ещё крупный. Счёт — убийства.', { count: 1, inf: false, ttk: 0.8, move: 'wander', sizeAnim: true, sizeTo: 0.12, sizeDie: true },
       { easy: { speed: 3, rad: 1, sizeSpeed: 0.15 }, normal: { speed: 4, rad: 0.9, sizeSpeed: 0.2 }, hard: { speed: 5, rad: 0.8, sizeSpeed: 0.27 } }),
     trk('trk-rush', 'Наплыв', 'Шар появляется в 45 м и летит на тебя, на ходу уворачиваясь. Цель растёт и ускоряется на экране — дотрекай, пока не долетел. Счёт — убийства.', { map: 'corridor', inf: false, ttk: 0.8, move: 'hybrid', dist: 45, zoneW: 40, zoneH: 18, distAnim: true, distDelta: -38, distDie: true },
       { easy: { speed: 3, rad: 0.6, react: 0.7, distSpeed: 6 }, normal: { speed: 4, rad: 0.5, react: 1, distSpeed: 8 }, hard: { speed: 5, rad: 0.4, react: 1.4, distSpeed: 10 } }),
@@ -77,8 +78,47 @@
       { easy: { speed: 3.5, rad: 0.6, react: 0.7 }, normal: { speed: 4.5, rad: 0.5, react: 1 }, hard: { speed: 5.5, rad: 0.42, react: 1.4 } }),
     trk('trk-switch', 'Три цели', 'Три движущихся шара с HP: убил одного — переводись на следующего. Тренирует переключение между целями прямо в трекинге. Счёт — убийства.', { count: 3, inf: false, ttk: 0.55, move: 'wander', zoneW: 60, zoneH: 22 },
       { easy: { speed: 3, rad: 0.6, react: 0.7 }, normal: { speed: 4, rad: 0.5, react: 1 }, hard: { speed: 5, rad: 0.42, react: 1.4 } }),
+    // ---------- Static Flicks: крупные неподвижные цели, скорость и реакция ----------
+    cu('fl-grid', 'sflick', 'Gridshot', 'Три крупные цели в узлах сетки 3×3 на стене. Сбивай одним кликом как можно быстрее — новая цель встаёт в свободный узел. Классика на скорость фликов.',
+      { map: 'wall', wallD: 30, count: 3, move: 'static', type: 'tap', dist: 22, zoneW: 34, zoneH: 28, gridOn: true, gridCols: 3, gridRows: 3 },
+      { easy: { rad: 0.95 }, normal: { rad: 0.8 }, hard: { rad: 0.65 } }),
+    cu('fl-six', 'sflick', 'Sixshot', 'Шесть крупных целей в случайных местах. Бей подряд, не задерживаясь на каждой: скорость важнее идеального прицела.',
+      { map: 'wall', wallD: 35, count: 6, move: 'static', type: 'tap', dist: 25, zoneW: 50, zoneH: 28 },
+      { easy: { rad: 0.8 }, normal: { rad: 0.65 }, hard: { rad: 0.52 } }),
+    cu('fl-reflex', 'sflick', 'Reflex', 'Одна цель появляется в случайном месте и живёт меньше секунды. Чистая реакция: увидел — сбил.',
+      { map: 'wall', wallD: 30, count: 1, move: 'static', type: 'tap', dist: 20, zoneW: 60, zoneH: 30, respawn: 0.25 },
+      { easy: { rad: 0.85, life: 1.4 }, normal: { rad: 0.7, life: 1 }, hard: { rad: 0.6, life: 0.7 } }),
+    cu('fl-wave', 'sflick', 'Волна', 'Четыре цели появляются разом. Сбей все — через полсекунды придёт новая волна. Учит быстро «прочитать» картинку и пройти цели одним маршрутом.',
+      { map: 'wall', wallD: 30, count: 4, move: 'static', type: 'tap', dist: 22, zoneW: 50, zoneH: 26, waveRespawn: true, waveDelay: 0.5 },
+      { easy: { rad: 0.85 }, normal: { rad: 0.7 }, hard: { rad: 0.55, waveDelay: 0.3 } }),
+    // ---------- Static Switch: точный перевод между неподвижными целями ----------
+    cu('sw-micro', 'sswitch', 'Микрофлик', 'Одна маленькая цель далеко. Не спеши: один точный флик лучше трёх быстрых. Промах снимает очко.',
+      { map: 'wall', wallD: 40, count: 1, move: 'static', type: 'tap', dist: 30, zoneW: 50, zoneH: 24, penalty: 1 },
+      { easy: { rad: 0.3 }, normal: { rad: 0.22 }, hard: { rad: 0.16 } }),
+    cu('sw-wide', 'sswitch', 'Широкие переводы', 'Две маленькие цели на разных краях широкой зоны. Каждый перевод длинный — держи траекторию прямой и останавливайся точно в цели. Промах снимает очко.',
+      { map: 'hall', count: 2, move: 'static', type: 'tap', dist: 28, zoneW: 90, zoneH: 16, penalty: 1 },
+      { easy: { rad: 0.38 }, normal: { rad: 0.3 }, hard: { rad: 0.23 } }),
+    // ---------- Dynamic Switch: движущиеся цели на тап ----------
+    cu('dsw-float', 'dswitch', 'Плывущие цели', 'Три цели медленно плывут по зоне. Сбивай каждую одним кликом — новая появляется в другом месте.',
+      { count: 3, move: 'wander', type: 'tap', dist: 18, zoneW: 60, zoneH: 24 },
+      { easy: { rad: 0.6, speed: 2.5 }, normal: { rad: 0.5, speed: 3.5 }, hard: { rad: 0.42, speed: 4.5 } }),
+    cu('dsw-strafe', 'dswitch', 'Стрейф-тапы', 'Две цели резко стрейфят влево-вправо. Поймай момент и сбей одним кликом — промах ломает ближайшую цель.',
+      { map: 'hall', count: 2, move: 'strafe', type: 'tap', dist: 20, zoneW: 70, zoneH: 12, missBreak: true },
+      { easy: { rad: 0.55, speed: 4.5 }, normal: { rad: 0.45, speed: 6 }, hard: { rad: 0.38, speed: 7.5 } }),
+    // ---------- Dynamic Switch Tracking: несколько движущихся целей, убиваешь трекингом ----------
+    cu('dtr-wave', 'dtrack', 'Трекинг волнами', 'Три цели с HP появляются разом. Перетрекай всех — через полсекунды придёт следующая волна.',
+      { count: 3, move: 'wander', type: 'track', ttk: 0.55, dist: 15, zoneW: 60, zoneH: 22, waveRespawn: true, waveDelay: 0.5 },
+      { easy: { rad: 0.6, speed: 3 }, normal: { rad: 0.5, speed: 4 }, hard: { rad: 0.42, speed: 5 } }),
+    // ---------- Dynamic Lock: трекингом снять щит, потом тап ----------
+    cu('lk-trio', 'dlock', 'Тройной лок', 'Три цели под щитами. Сними щит трекингом, и у тебя один тап и секунда, чтобы добить ядро. Не успел или промахнулся — цель уходит.',
+      { count: 3, move: 'wander', type: 'tap', shield: true, shType: 'track', shT: 0.45, shRegen: true, window: 1.2, winTaps: 1, dist: 14, zoneW: 56, zoneH: 20 },
+      { easy: { rad: 0.6, speed: 3 }, normal: { rad: 0.5, speed: 4, window: 1 }, hard: { rad: 0.42, speed: 5, window: 0.8 } }),
+    // ---------- Arcade ----------
+    cu('ar-shrink', 'arcade', 'Сжимающиеся цели', 'Три неподвижные цели появляются крупными и сжимаются, пока не исчезнут. Чем раньше сбил — тем проще, но целей сразу несколько: выбирай порядок.',
+      { map: 'wall', wallD: 30, count: 3, move: 'static', type: 'tap', dist: 20, zoneW: 50, zoneH: 26, rad: 1, sizeAnim: true, sizeTo: 0.08, sizeDie: true },
+      { easy: { sizeSpeed: 0.35 }, normal: { sizeSpeed: 0.5 }, hard: { sizeSpeed: 0.7 } }),
     {
-      id: 'corr', group: 'Сценарии', kind: 'corridor', pattern: 'hybrid', targets: 2,
+      id: 'corr', kind: 'corridor', pattern: 'hybrid', targets: 2,
       name: 'Коридор: 2 шара',
       desc: 'Два шара с HP в квадратном коридоре 50×50 м. Убил шар — следующий появляется дальше. Если перестать трекать, HP понемногу восстанавливается. Движение — гибрид палки и бегства от прицела с лёгким рандомом.',
       common: CORR,
@@ -89,7 +129,7 @@
       }
     },
     {
-      id: 'stv', group: 'Сценарии', kind: 'shield', pattern: 'wander', targets: 2,
+      id: 'stv', kind: 'shield', pattern: 'wander', targets: 2,
       name: 'Switch Track Verified',
       desc: 'Два шара: серый неуязвим, второй под синим щитом. Трекинг снимает щит, после этого есть окно, чтобы убить ядро одним кликом. Попал — следующие цели дальше; промахнулся или не успел — ближе. В любом случае цели меняются ролями.',
       common: SHIELD,
@@ -100,28 +140,28 @@
       }
     },
     {
-      id: 'bardoz', group: 'Сценарии', kind: 'click', targets: 6,
+      id: 'bardoz', kind: 'click', targets: 6,
       name: 'Bardoz',
       desc: 'Шесть маленьких неподвижных шаров на стене в 40 м. Переводись и бей одним кликом. Попал — +1, шар появляется в новом месте. Промахнулся — ломается ближайший к прицелу шар и снимается очко.',
       common: { dist: 40, count: 6, penalty: 1, spreadX: 0.28, spreadY: 0.14, speed: 0, react: 1 },
       levels: BARDOZ_LV
     },
     {
-      id: 'bardoz-learn', group: 'Сценарии', kind: 'learn', targets: 6,
+      id: 'bardoz-learn', kind: 'learn', targets: 6,
       name: 'Bardoz Learning',
       desc: 'Тот же Bardoz, но каждый перевод разбирается: на какую цель ты пошёл, насколько ровно по прямой, где остановился (перелёт, недолёт, точность стопа) и какой был профиль скорости. Попадание даёт до 100 очков в зависимости от качества флика, промах снимает очки и ломает ближайший шар.',
       common: { dist: 40, count: 6, penalty: 0.5, spreadX: 0.28, spreadY: 0.14, speed: 0, react: 1 },
       levels: BARDOZ_LV
     },
     {
-      id: 'pick', group: 'Сценарии', kind: 'pick', targets: 3,
+      id: 'pick', kind: 'pick', targets: 3,
       name: 'Color Pick',
       desc: 'Шар в центре бывает синим или красным — запомни цвет и тапни его. В случайных местах появятся два неподвижных шара, синий и красный: успей одним кликом сбить шар того же цвета, что был в центре. Не тот цвет, промах или опоздание — провал. Каждый успех сокращает время на выбор, провал — возвращает немного времени. Учит быстро распознать цель и сразу точно перевестись.',
       common: { dist: 20, zoneW: 60, zoneH: 26, winMin: 0.25, winStep: 0.93, speed: 0, react: 1 },
       levels: { easy: { rad: 0.45, window: 1.6 }, normal: { rad: 0.35, window: 1.2 }, hard: { rad: 0.28, window: 0.9 } }
     },
     {
-      id: 'scatter', group: 'Сценарии', kind: 'scatter', pattern: 'wander', targets: 3,
+      id: 'scatter', kind: 'scatter', pattern: 'wander', targets: 3,
       name: 'Scatter Track',
       desc: 'Большой шар трекаешь до смерти — из него вылупляются два маленьких и разлетаются в разные стороны. Их уже не трекать, а тапать: каждый одним кликом. Маленькие двигаются независимо и живут ограниченное время. Счёт — успешные тапы.',
       common: { dist: 15, zoneW: 50, zoneH: 20, react: 1, smallLife: 3 },
@@ -132,7 +172,7 @@
       }
     },
     {
-      id: 'scatter-shot', group: 'Сценарии', kind: 'scatter', targets: 3,
+      id: 'scatter-shot', kind: 'scatter', targets: 3,
       name: 'Scatter Shot',
       desc: 'Всё неподвижно и только на тапы. Сбей большой шар одним кликом — рядом с ним появятся два маленьких, их тоже сбивай по одному клику, пока не исчезли. Потом снова большой в новом месте. Счёт — сбитые маленькие.',
       common: { dist: 15, zoneW: 50, zoneH: 20, method: 'tap', speed: 0, smallSpeed: 0, react: 1, smallLife: 2.5 },
@@ -148,17 +188,47 @@
     brk('brk-flick-prec', 'tap', 'precision', 'Breakaway Flick · Precision', 'То же, но успех уменьшает следующие цели, провал — увеличивает. Один клик, цель живёт 1 / 0,7 / 0,5 с.'),
   ];
 
+  // Категории. Tracking — в каждый момент одна цель; Static/Dynamic — по типу целей и способу убийства.
+  const CATEGORIES = [
+    { id: 'tracking', name: 'Tracking', hint: 'Одна цель за раз — держи прицел на ней' },
+    { id: 'sflick', name: 'Static Flicks', hint: 'Крупные неподвижные цели: скорость и реакция' },
+    { id: 'sswitch', name: 'Static Switch', hint: 'Точный перевод между неподвижными целями' },
+    { id: 'dswitch', name: 'Dynamic Switch', hint: 'Движущиеся цели на тап' },
+    { id: 'dtrack', name: 'Dynamic Switch Tracking', hint: 'Несколько движущихся целей, убиваешь трекингом' },
+    { id: 'dlock', name: 'Dynamic Lock', hint: 'Трекингом снимаешь щит, тапом добиваешь' },
+    { id: 'arcade', name: 'Arcade', hint: 'Реакция и решения: цвета, разлёты, таймеры' },
+    { id: 'mine', name: 'Мои сценарии', hint: 'Собранные в конструкторе' }
+  ];
+  const CAT_OF = { corr: 'dtrack', 'trk-switch': 'dtrack', 'brk-track-speed': 'dtrack', 'brk-track-prec': 'dtrack', stv: 'dlock', bardoz: 'sswitch', 'bardoz-learn': 'sswitch',
+    pick: 'arcade', scatter: 'arcade', 'scatter-shot': 'arcade', 'brk-flick-speed': 'dswitch', 'brk-flick-prec': 'dswitch' };
+  SCENARIOS.forEach(sc => { sc.cat = CAT_OF[sc.id] || sc.cat || 'arcade'; delete sc.group; });
+  const order = id => CATEGORIES.findIndex(c => c.id === id);
+  SCENARIOS.sort((a, b) => order(a.cat) - order(b.cat));   // стабильная сортировка: внутри категории порядок как в списке
+
   // Сохранённые режимы игрока: App.state.presets[scenarioId] = [{ id, name, params, dur, learn }]
+  // Калибровка уровней (Настройки → Разработчику): App.state.calib[scenarioId][levelId] = параметры поверх уровня.
   const presetOf = (sid, lid) => ((App.state.presets || {})[sid] || []).find(p => p.id === lid) || null;
   function params(sc, lvl) {
-    const pr = presetOf(sc.id, lvl);
-    const base = Object.assign({}, sc.common, sc.levels[pr ? 'normal' : lvl] || sc.levels.normal);
+    const pr = presetOf(sc.id, lvl), lv = pr ? 'normal' : (sc.levels[lvl] ? lvl : 'normal');
+    const base = Object.assign({}, sc.common, sc.levels[lv] || {}, ((App.state.calib || {})[sc.id] || {})[lv] || {});
     if (pr) Object.assign(base, pr.params || {});
     return base;
   }
+  App.CATEGORIES = CATEGORIES;
 
   App.LEVELS = LEVELS;
   App.PARAMS = PARAMS;
+  // Правки встроенных сценариев в режиме редактора: App.state.over[id] = { name, desc, cat }.
+  function applyOverrides() {
+    for (const sc of SCENARIOS) {
+      if (!sc._orig) sc._orig = { name: sc.name, desc: sc.desc, cat: sc.cat };
+      const o = (App.state.over || {})[sc.id] || {};
+      sc.name = o.name || sc._orig.name; sc.desc = o.desc || sc._orig.desc;
+      sc.cat = CATEGORIES.some(c => c.id === o.cat) ? o.cat : sc._orig.cat;
+    }
+  }
+  applyOverrides();
+  App.applyOverrides = applyOverrides;
   App.SCENARIOS = SCENARIOS;
   App.scenParams = params;
   App.presetOf = presetOf;

@@ -10,34 +10,44 @@
 <body>
 <canvas id="xh"></canvas>
 <div id="hud" hidden>
- <div class="hl"><b id="hname"></b><br><small>R заново · Esc в меню</small></div>
+ <div class="hl"><b id="hname"></b><br><small id="hhint">R — заново · Esc — пауза</small></div>
  <div class="hc"><div id="htime">60.0</div><div class="big" id="hscore">0</div><div id="hextra"></div><div id="hbest"></div><div id="hflick"></div></div>
  <div id="cd"></div>
  <div id="fps" hidden></div>
 </div>
 <div id="pause" hidden>
- <div class="card pcard">
-  <h2>Пауза</h2>
-  <p class="note" id="pmsg">Забег остановлен, время не идёт.</p>
-  <div class="pbtns"><button class="go" id="p-resume">Продолжить</button><button class="ghost" id="p-restart">Заново</button><button class="ghost" id="p-end">Завершить с итогом</button><button class="ghost" id="p-quit">В меню</button></div>
+ <div class="pcard" role="dialog" aria-modal="true" aria-labelledby="p-title">
+  <div class="eyebrow">Пауза</div>
+  <h2 id="p-title">Забег остановлен</h2>
+  <p class="note" id="pmsg">Время не идёт.</p>
+  <div class="pbtns">
+   <button class="btn primary" id="p-resume">Продолжить <kbd>Esc</kbd></button>
+   <button class="btn" id="p-restart">Заново <kbd id="k-restart">R</kbd></button>
+   <button class="btn" id="p-end">Завершить с итогом <kbd id="k-end">E</kbd></button>
+   <button class="btn" id="p-quit">В меню <kbd id="k-quit">Q</kbd></button>
+  </div>
+  <p class="note small">После продолжения 2 секунды отсчёта — прицел в это время заморожен.</p>
  </div>
 </div>
 <div id="ui">
- <div class="wrap">
-  <header class="top">
-   <div class="brand">AimLite <span class="ver" data-version></span></div>
-   <nav id="tabs">
-    <button data-tab="play" class="on">Сценарии</button>
-    <button data-tab="stats">Статистика</button>
-    <button data-tab="settings">Настройки</button>
-   </nav>
-  </header>
-  <p id="msg" hidden></p>
-  <section id="tab-play"><div class="cols"><div id="scen-list"></div><div id="scen-detail" class="card"></div></div></section>
-  <section id="tab-stats" hidden></section>
-  <section id="tab-settings" hidden></section>
+ <aside id="side">
+  <div class="brand"><svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="11" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="16" cy="16" r="3.2" fill="currentColor"/><path d="M16 1v7M16 24v7M1 16h7M24 16h7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg><span>AimLite</span><span class="ver" data-version></span></div>
+  <nav id="tabs" aria-label="Разделы">
+   <button data-tab="play" class="on">Сценарии</button>
+   <button data-tab="stats">Статистика</button>
+   <button data-tab="settings">Настройки</button>
+  </nav>
+  <div id="side-body"></div>
+ </aside>
+ <main id="main"><div class="mwrap" id="main-body"></div></main>
+</div>
+<div id="modal" hidden>
+ <div class="mbox" role="alertdialog" aria-modal="true" aria-labelledby="m-text">
+  <p id="m-text"></p>
+  <div class="mbtns"><button class="btn" id="m-no">Отмена <kbd>Esc</kbd></button><button class="btn danger" id="m-yes">OK <kbd>Enter</kbd></button></div>
  </div>
 </div>
+<div id="toast" role="status" hidden></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="js/version.js"></script>
 <script src="js/store.js"></script>
