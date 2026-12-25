@@ -29,6 +29,8 @@
     { k: 'tap', label: 'Цель для тапа', def: '#ffd166' },
     { k: 'shield', label: 'Щит', def: '#4aa8ff' },
     { k: 'inert', label: 'Неактивный шар', def: '#6b7280' },
+    { k: 'dying', label: 'Угасающая цель', def: '#8b5cf6' },
+    { k: 'cover', label: 'Круглая стенка', def: '#3a4256' },
     { k: 'hit', label: 'Вспышка: попадание', def: '#2ee6d6' },
     { k: 'miss', label: 'Вспышка: промах', def: '#ff4d6d' },
     { k: 'late', label: 'Вспышка: не успел', def: '#6b7280' },

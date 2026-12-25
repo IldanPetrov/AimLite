@@ -5,7 +5,7 @@
 (() => {
   const rand = (a, b) => a + Math.random() * (b - a);
   const norm = (x, y) => { const l = Math.hypot(x, y) || 1; return [x / l, y / l]; };
-  const HORIZ = ['strafe', 'hit', 'bias'];
+  const HORIZ = ['strafe', 'hit', 'bias', 'sweepH'];
 
   function steer(b, tx, ty, rate, dt) {
     const a = Math.atan2(b.hy, b.hx);
@@ -64,6 +64,16 @@
       const k = 0.8 * c.p.react;
       [b.hx, b.hy] = norm(b.hx - k * c.dt * c.vc.x, b.hy - k * c.dt * c.vc.y);
     },
+    // Маятник: постоянная скорость, разворот только у края зоны (влево-вправо или вверх-вниз).
+    sweepH(b) { b.hy = 0; b.hx = b.hx < 0 ? -1 : 1; },
+    sweepV(b) { b.hx = 0; b.hy = b.hy < 0 ? -1 : 1; },
+    // Попкорн: шар подпрыгивает от низа зоны на случайную высоту и падает под «гравитацией».
+    // Скорость из настроек — горизонтальная; g растёт вместе с ней, чтобы прыжки не тянулись.
+    popcorn(b, c) {
+      const s = Math.max(0.1, b.spd != null ? b.spd : c.p.speed);
+      b.vy -= b.g * c.dt;
+      b.hx = b.vx / s; b.hy = b.vy / s;
+    },
     // Гибрид: лёгкий рандом всегда, бегство от прицела усиливается, когда прицел близко,
     // палка — движения мыши отклоняют курс.
     hybrid(b, c) {
@@ -84,6 +94,8 @@
 
   function init(b, id) {
     b.timer = rand(0.3, 1.1); b.omega = 0; b.dmg = 0; b.cool = 0; b.gt = rand(2, 4); b.nt = 0; b.nw = 0;
+    if (id === 'popcorn') { b.vx = 0; b.vy = 0; b.g = 0; b.hx = 0; b.hy = 0; b.pop = true; return; }
+    if (id === 'sweepV') { b.hx = 0; b.hy = Math.random() < 0.5 ? 1 : -1; b.dx = 0; b.dy = b.hy; return; }
     if (HORIZ.includes(id)) { b.hx = Math.random() < 0.5 ? 1 : -1; b.hy = 0; b.g = b.hx; b.dx = b.hx; b.dy = 0; }
     else { const a = Math.random() * Math.PI * 2; b.hx = Math.cos(a); b.hy = Math.sin(a); b.dx = b.hx; b.dy = b.hy; b.nth = a; }
   }
@@ -91,7 +103,19 @@
   function wall(b, id, side) {
     if (id === 'strafe') b.timer = rand(0.3, 1.1);
     if (id === 'bias') { b.g = side; b.gt = rand(2, 4); }
+    if (id === 'popcorn') b.vx = side * Math.abs(b.vx);
   }
 
-  App.PAT = { step, init, wall, horizontal: id => HORIZ.includes(id) };
+  // Отскок от низа (side = +1) или верха (side = -1) зоны. H — высота зоны, s — скорость шара.
+  function wallY(b, id, side, H, s) {
+    if (id !== 'popcorn') return;
+    if (side > 0) {                          // новый прыжок: высота 55–100% зоны, время подъёма ~0,7–1 с при скорости 4 м/с
+      const h = H * rand(0.5, 1), T = rand(0.9, 1.3) * 4 / Math.max(1, s);
+      b.g = 2 * h / (T * T); b.vy = b.g * T; b.vx = rand(-1, 1) * s;
+    } else b.vy = -Math.abs(b.vy);
+  }
+  // Первый кадр попкорна: шар стартует прыжком с текущей точки.
+  function popStart(b, H, s) { if (b.pop) { b.pop = false; wallY(b, 'popcorn', 1, H * 0.6, s); } }
+
+  App.PAT = { step, init, wall, wallY, popStart, horizontal: id => HORIZ.includes(id) };
 })();

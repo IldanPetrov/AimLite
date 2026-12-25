@@ -232,11 +232,15 @@
   // ---------- шары ----------
   // Цвета из настроек (App.theme.color). COL — основной цвет, EMI — свечение (тот же цвет ×0,3), HEX — для вспышек.
   const COL = {}, EMI = {}, HEX = {};
+  // Круглая стенка в центре зоны (свой сценарий с галочкой «Круглая стенка»): непрозрачный диск перед целями.
+  const coverMesh = new THREE.Mesh(new THREE.CircleGeometry(1, 64), new THREE.MeshStandardMaterial({ color: 0x3a4256, roughness: 0.8, metalness: 0 }));
+  coverMesh.visible = false; scene.add(coverMesh);
   function applyColors() {
     for (const d of App.BALL_COLORS) {
       const c = new THREE.Color(App.theme.color(d.k));
       COL[d.k] = c; EMI[d.k] = c.clone().multiplyScalar(0.3); HEX[d.k] = c.getHex();
     }
+    coverMesh.material.color.copy(COL.cover);
   }
   applyColors();
   const tmpC = new THREE.Color(), tmpE = new THREE.Color();
@@ -245,8 +249,10 @@
     const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 28), mat);
     const bar = new THREE.Group();
     const bg = new THREE.Mesh(new THREE.PlaneGeometry(1, 0.13), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.55, depthWrite: false }));
-    const fg = new THREE.Mesh(new THREE.PlaneGeometry(1, 0.13), new THREE.MeshBasicMaterial({ color: 0x2ee6d6, depthWrite: false }));
-    fg.position.z = 0.002; bar.add(bg, fg);
+    const fg = new THREE.Mesh(new THREE.PlaneGeometry(1, 0.13), new THREE.MeshBasicMaterial({ color: 0x2ee6d6, transparent: true, opacity: 1, depthWrite: false }));
+    // Оба слоя прозрачные и рисуются строго по порядку: иначе фон (прозрачный проход идёт после непрозрачного)
+    // ложился поверх заливки и полоска HP выглядела просто чёрной.
+    bg.renderOrder = 20; fg.renderOrder = 21; fg.position.z = 0.002; bar.add(bg, fg);
     const shMat = new THREE.MeshStandardMaterial({ color: 0x4aa8ff, emissive: 0x1d5fbf, transparent: true, opacity: 0.4, roughness: 0.2, metalness: 0.1, depthWrite: false });
     const shield = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 28), shMat);
     scene.add(mesh, bar, shield);
@@ -270,13 +276,16 @@
     runT: 0, onT: 0, cd: 0, kills: 0, lost: 0, D: 10, maxD: 10 };
   const corridor = () => R.sc.kind === 'corridor';
   const shieldMode = () => R.sc.kind === 'shield';
-  const learnMode = () => R.sc.kind === 'learn';
+  const learnMode = () => App.isLearn(R.sc, R.p);
   const pickMode = () => R.sc.kind === 'pick';
   const scatterMode = () => R.sc.kind === 'scatter';
   const breakMode = () => R.sc.kind === 'breakaway';
   const customMode = () => R.sc.kind === 'custom';
   const planeMode = () => scatterMode() || breakMode() || pickMode();   // цели на стене на глубине dist
   const clickMode = () => R.sc.kind === 'click' || learnMode();
+  // Разбор фликов: Bardoz Learning или свой сценарий с галочкой «Разбор фликов» (тап-цели на плоской зоне).
+  const learnOn = () => learnMode() || (customMode() && !!R.p.learn && App.CREATOR.canLearn(R.p));
+  const LD = () => learnMode() ? R.p.dist : R.D;           // глубина, на которой лежат цели
   const multi = () => corridor() || shieldMode();      // два движущихся шара в коридоре
   const pat = () => R.p.pattern || R.sc.pattern;
   const SHR = 1.35;                 // радиус щита относительно ядра
@@ -354,7 +363,7 @@
   bandFill.visible = false; bandEdge.visible = false; scene.add(bandFill, bandEdge);
   function showBand(A, B) {
     LR.inBand = null;
-    const dx = B.x - A.x, dy = B.y - A.y, L = Math.hypot(dx, dy), r = R.p.rad, z = -R.p.dist;
+    const dx = B.x - A.x, dy = B.y - A.y, L = Math.hypot(dx, dy), r = R.p.rad, z = -LD();
     if (L < 1e-3 || !LR.opts.line) { bandFill.visible = bandEdge.visible = false; return; }
     bandFill.position.set((A.x + B.x) / 2, (A.y + B.y) / 2, z); bandFill.rotation.set(0, 0, Math.atan2(dy, dx)); bandFill.scale.set(L, 2 * r, 1);
     const nx = -dy / L * r, ny = dx / L * r, a = bandEdgeG.attributes.position.array;
@@ -374,7 +383,7 @@
     if (LR.n >= MAXS) return;
     const i = LR.n, b = LR.buf;
     if (i > 0) {
-      const v = Math.hypot(x - b[4 * i - 3], y - b[4 * i - 2]) / dt / R.p.dist * 57.2958;   // °/с
+      const v = Math.hypot(x - b[4 * i - 3], y - b[4 * i - 2]) / dt / LD() * 57.2958;   // °/с
       LR.v += (v - LR.v) * (1 - Math.exp(-dt / 0.012));
     }
     b[4 * i] = R.runT - LR.t0; b[4 * i + 1] = x; b[4 * i + 2] = y; b[4 * i + 3] = LR.v;
@@ -383,7 +392,7 @@
       // Цвет по скорости относительно ВАШИХ обычных пиков: красный → жёлтый → зелёный → голубой → синий.
       const k = trCur.n, u = Math.min(1, LR.v / (0.85 * LR.ref));
       const pa = trCur.pos.array, ca = trCur.col.array;
-      pa[k * 3] = x; pa[k * 3 + 1] = y; pa[k * 3 + 2] = -R.p.dist;
+      pa[k * 3] = x; pa[k * 3 + 1] = y; pa[k * 3 + 2] = -LD();
       hueRGB(u * 0.62, ca, k * 3);
       trCur.pos.updateRange.offset = k * 3; trCur.pos.updateRange.count = 3; trCur.pos.needsUpdate = true;
       trCur.col.updateRange.offset = k * 3; trCur.col.updateRange.count = 3; trCur.col.needsUpdate = true;
@@ -438,10 +447,10 @@
   function showVerdict(v, B, m) {
     const s = vSprites.reduce((a, x) => (x.t > a.t ? x : a));
     s.sp.material.map = verdictTex(v.text, v.color); s.sp.material.needsUpdate = true;
-    const h = R.p.dist * 0.026;                        // ~1,5° высоты надписи на любой дистанции
-    s.sp.scale.set(h * 512 / 96, h, 1); s.sp.position.set(B.x, B.y + R.p.rad + h * 0.9, -R.p.dist); s.sp.visible = true; s.t = 0;
+    const h = LD() * 0.026;                        // ~1,5° высоты надписи на любой дистанции
+    s.sp.scale.set(h * 512 / 96, h, 1); s.sp.position.set(B.x, B.y + R.p.rad + h * 0.9, -LD()); s.sp.visible = true; s.t = 0;
     if (m && LR.opts.ou) {
-      stopMark.position.set(m.sx, m.sy, -R.p.dist); stopMark.scale.setScalar(R.p.rad * 0.6);
+      stopMark.position.set(m.sx, m.sy, -LD()); stopMark.scale.setScalar(R.p.rad * 0.6);
       stopMark.material.color.set(v.color); stopMark.visible = true; stopT = 0;
     }
   }
@@ -653,6 +662,22 @@
   // У шара: hp (доля 0..1), щит sh (доля) и shOn, since/shSince — сколько секунд без урона (для регена),
   // win — сколько осталось окна на добивание после снятия щита, st — 'act' или 'inert' (режим «по одной»).
   const cuRad = b => b.st === 'inert' ? 0 : b.shOn ? b.r * SHR : b.r;
+  // Круглая стенка в центре зоны (p.cover): стоит чуть ближе целей и закрывает всё за собой — сквозь неё не попасть.
+  const coverOn = () => customMode() && !!R.p.cover && !curved();
+  const coverDepth = () => Math.max(1, R.D - Math.max(1, 2.5 * R.p.rad));
+  const coverAng = () => Math.atan(R.p.rad * R.p.coverK / R.D);
+  function cuHit(list) {
+    if (coverOn()) { camera.getWorldDirection(fwd); if (Math.acos(Math.max(-1, Math.min(1, -fwd.z))) < coverAng()) return null; }
+    return hitBall(list, cuRad);
+  }
+  // Паттерн и скорость шара: под щитом — свои (галочка «Отдельный паттерн на щит»), без щита — основные.
+  function cuSetPat(b, shOn) {
+    const p = R.p, sh = p.shMoveOn && shOn, mv = sh ? p.shMove : p.move, v = sh ? p.shSpeed : p.speed;
+    const pid = mv === 'static' ? 'straight' : mv, spd = mv === 'static' ? 0 : v * (b.sk || 1);
+    const changed = b.pat !== pid;
+    b.pat = pid; b.spd = spd;
+    return changed;
+  }
   const cuDmax = () => { const m = App.CREATOR.mapOf(R.p.map); return m.back ? Math.max(5, R.p.wallD - R.p.rad - 2) : 190; };
   // Узлы сетки появления: центры клеток зоны (столбцы × строки) на текущей дистанции.
   // Форма зоны: 'plane' — плоскость на дистанции; 'cyl' — дуга цилиндра вокруг игрока (угол по горизонтали, высота в м);
@@ -682,6 +707,7 @@
       c.dt = dt; c.p = p; c.hit = h === b; c.P.x = pu; c.P.y = pv; c.P.valid = true; c.vc.x = qd.x * rr; c.vc.y = qd.y * rr;
       b.x = b.u; b.y = b.v;
       const pid = b.pat || 'straight', spd = b.spd != null ? b.spd : p.speed;
+      if (b.pop) App.PAT.popStart(b, 2 * Math.max(0, B.v - b.r), spd);
       App.PAT.step[pid](b, c);
       b.x += b.hx * spd * dt; b.y += b.hy * spd * dt;
       if (B.wrap) b.x = wrapU(b.x, B.u);
@@ -691,8 +717,8 @@
         if (b.x < -bx) { b.x = -bx; if (b.hx < 0) b.hx = -b.hx; App.PAT.wall(b, pid, 1); }
       }
       const by = Math.max(0, B.v - b.r);
-      if (b.y > by) { b.y = by; if (b.hy > 0) b.hy = -b.hy; }
-      if (b.y < -by) { b.y = -by; if (b.hy < 0) b.hy = -b.hy; }
+      if (b.y > by) { b.y = by; if (b.hy > 0) b.hy = -b.hy; App.PAT.wallY(b, pid, -1, 2 * by, spd); }
+      if (b.y < -by) { b.y = -by; if (b.hy < 0) b.hy = -b.hy; App.PAT.wallY(b, pid, 1, 2 * by, spd); }
       b.u = b.x; b.v = b.y; cuWorld(b);
     }
   }
@@ -707,7 +733,7 @@
     const p = R.p;
     // разброс размера и скорости у каждой новой цели (radVar / speedVar, ± %)
     b.rk = 1 + rand(-1, 1) * (p.radVar || 0) / 100; b.sk = 1 + rand(-1, 1) * (p.speedVar || 0) / 100;
-    b.pat = p.move === 'static' ? 'straight' : p.move; b.spd = p.move === 'static' ? 0 : p.speed * b.sk; b.r = p.rad * b.rk; b.free = false;
+    cuSetPat(b, !!p.shield && !p.inf); b.r = p.rad * b.rk; b.free = false;
     b.dg = R.D; b.dOff = 0;
     spawn(b);
     b.z = -R.D;
@@ -730,6 +756,12 @@
       if (curved()) { b.u = n.x; b.v = n.y; cuWorld(b); } else { b.x = n.x; b.y = n.y; }
       b.node = n.i;
     } else b.node = null;
+    if (p.fromCenter) {                // выбегает из центра зоны к краю по прямой (направление с учётом формы зоны)
+      const a = rand(0, Math.PI * 2);
+      if (curved()) { const B = cuBounds(R.D); b.u = 0; b.v = 0; cuWorld(b); const l = Math.hypot(Math.cos(a) * B.u, Math.sin(a) * B.v) || 1; b.hx = Math.cos(a) * B.u / l; b.hy = Math.sin(a) * B.v / l; }
+      else { const z = zoneLim(R.D), l = Math.hypot(Math.cos(a) * z.x, Math.sin(a) * z.y) || 1; b.x = 0; b.y = 0; b.hx = Math.cos(a) * z.x / l; b.hy = Math.sin(a) * z.y / l; b.free = true; }
+      b.pat = 'straight';
+    }
     b.st = inert ? 'inert' : 'act'; b.shOn = !!p.shield && !p.inf; b.sh = b.shOn ? 1 : 0; b.shSince = 9; b.win = 0; b.shBroken = false; b.tapsLeft = 0;
   }
   // Прогрессия: уровень R.pk растёт за убийство и падает за упущенную цель; от него радиус и скорость.
@@ -738,7 +770,7 @@
     R.pk = Math.max(0, R.pk + d);
     if (p.progShrink) p.rad = Math.max(Math.min(p.radMin, R.base.rad), R.base.rad * Math.pow(1 - p.shrinkPct / 100, R.pk));
     if (p.progSpeed && p.move !== 'static') p.speed = Math.min(Math.max(p.speedMax, R.base.speed), R.base.speed + p.speedStep * R.pk);
-    for (const b of balls.slice(0, p.count)) { if (!p.sizeAnim) b.r = p.rad * (b.rk || 1); if (p.move !== 'static') b.spd = p.speed * (b.sk || 1); }
+    for (const b of balls.slice(0, p.count)) { if (!p.sizeAnim) b.r = p.rad * (b.rk || 1); if (p.move !== 'static' && !(p.shMoveOn && b.shOn)) b.spd = p.speed * (b.sk || 1); }
   }
   // Изменение со временем: радиус идёт к sizeTo со скоростью sizeSpeed, дистанция смещается на distDelta со скоростью distSpeed.
   // С галочкой «…Die» цель, дошедшая до конца, считается упущенной. Возвращает true, если цель погибла.
@@ -777,20 +809,24 @@
     cuProgress(1);
     cuNext(b);
   }
-  function cuLose(b, byMiss) {
+  function cuStepBack() {              // прогрессия: шаг назад (упущенная цель или промах)
     const p = R.p;
-    R.lost++; App.sfx.late(); flash(b, byMiss ? HEX.miss : HEX.late);
     if (p.progDist) R.D = Math.max(Math.min(p.dist, cuDmax()), R.D - p.distStep);
     cuProgress(-1);
+  }
+  function cuLose(b, byMiss) {
+    R.lost++; App.sfx.late(); flash(b, byMiss ? HEX.miss : HEX.late);
+    cuStepBack();
     cuNext(b);
   }
   function cuBreak(b) {
     b.shOn = false; b.sh = 0; b.shBroken = true; b.shSince = 0; b.win = R.p.window > 0 ? R.p.window : 0;
     b.tapsLeft = R.p.type === 'tap' && R.p.winTaps > 0 ? R.p.winTaps : 0;
+    if (cuSetPat(b, false)) App.PAT.init(b, b.pat);
     flash(b, HEX.shield); App.sfx.shieldBreak(posOf(b));
   }
   function customShot() {
-    const p = R.p, b = hitBall(active(), cuRad);
+    const p = R.p, b = cuHit(active());
     if (b) {
       if (b.shOn) {
         if (p.shType === 'tap') { R.taps++; b.sh -= 1 / p.shTaps; b.shSince = 0; if (b.sh <= 1e-6) cuBreak(b); else App.sfx.hit(); }
@@ -798,19 +834,28 @@
       }
       if (p.type === 'tap') {
         R.taps++; b.hp -= 1 / p.taps; b.since = 0;
-        if (b.hp <= 1e-6) cuKill(b);
+        if (b.hp <= 1e-6) { cuLearn(b); cuKill(b); }
         else if (b.tapsLeft > 0 && --b.tapsLeft === 0) cuLose(b, true);   // тапы на добивание кончились
         else App.sfx.hit();
       }
       return;
     }
     if (!App.CREATOR.hasTap(p)) return;
-    R.miss++; App.sfx.miss();
+    R.miss++; App.sfx.miss(); cuLearn(null);
+    const lost0 = R.lost;
     for (const x of balls.slice(0, p.count)) if (x.live && x.tapsLeft > 0 && --x.tapsLeft === 0) cuLose(x, true);
     if (p.missBreak) {                 // промах ломает ближайшую к прицелу активную цель
       const cand = active().filter(x => x.st !== 'inert');
       if (cand.length) cuLose(nearestToAim(cand), true);
     }
+    if (R.lost === lost0) cuStepBack();   // промах откатывает прогрессию, даже если ничего не сломалось
+  }
+  // Разбор флика в своём сценарии: b — сбитая цель (до респавна) или null при промахе.
+  function cuLearn(b) {
+    if (!learnOn()) return;
+    const aimX = qNow.x * LD(), aimY = qNow.y * LD(), prev = b ? { x: b.x, y: b.y } : { x: aimX, y: aimY };
+    R.pts += learnShot(b);
+    learnStart(prev, aimX, aimY);
   }
   function customTick(dt, h) {
     const p = R.p;
@@ -834,10 +879,14 @@
         // снятый щит отрастает, если ядро не трогают (и нет окна на добивание)
         if (b.shBroken && p.shRegen && !(p.window > 0) && !on) {
           b.shSince += dt;
-          if (b.shSince > Math.max(1, p.shRegenDelay)) { b.sh = Math.min(1, b.sh + p.shRegenRate * dt); if (b.sh >= 1) { b.shOn = true; b.shBroken = false; b.tapsLeft = 0; } }
+          if (b.shSince > Math.max(1, p.shRegenDelay)) { b.sh = Math.min(1, b.sh + p.shRegenRate * dt); if (b.sh >= 1) { b.shOn = true; b.shBroken = false; b.tapsLeft = 0; if (cuSetPat(b, true)) App.PAT.init(b, b.pat); } }
         } else if (on) b.shSince = 0;
       }
-      if (p.life > 0 && !p.inf && b.age > p.life) cuLose(b);
+      if (p.life > 0 && !p.inf && b.age > p.life) { cuLose(b); continue; }
+      if (b.free && p.fromCenter) {      // выбежал далеко за зону — упущен
+        const z = zoneLim(R.D);
+        if (Math.abs(b.x) > z.x * 1.25 + b.r || Math.abs(b.y) > z.y * 1.25 + b.r) cuLose(b);
+      }
     }
   }
   const cuScore = () => R.p.inf ? (R.runT > 0 ? R.onT / R.runT * 100 : 0) : +(R.kills - (App.CREATOR.hasTap(R.p) ? R.p.penalty * R.miss : 0)).toFixed(1);
@@ -900,17 +949,21 @@
     if (scatterMode()) scBig(balls[0]);
     if (breakMode()) bkCenter();
     trCur.show(false); trPrev.show(false); bandFill.visible = bandEdge.visible = false; LR.msg = '';
-    if (learnMode()) {
-      const pr = App.presetOf(sc.id, lvl);
-      LR.opts = Object.assign({ line: true, ou: true, trace: true, profile: 'none' }, (pr && pr.learn) || st.learn || {});
+    const lrInit = opts => {
+      LR.opts = opts;
       LR.agg = { n: 0, straight: 0, over: 0, under: 0, stop: 0, imp: 0, prec: 0, ms: 0, q: 0 }; LR.color = ''; LR.q = 1;
       trCur.n = 0; trCur.g.setDrawRange(0, 0); trPrev.n = 0; trPrev.g.setDrawRange(0, 0);
       learnStart({ x: 0, y: 0 }, 0, 0);
+    };
+    if (learnMode()) {
+      const pr = App.presetOf(sc.id, lvl);
+      lrInit(Object.assign(App.learnOpts(sc), (pr && pr.learn) || {}));
     }
     else if (customMode()) {
       R.D = Math.min(R.p.dist, cuDmax()); R.maxD = R.D; R.pk = 0; R.waveT = -1; R.base = { rad: R.p.rad, speed: R.p.speed };
       camera.rotation.set(0, 0, 0); camera.updateMatrixWorld();
       for (let i = 0; i < R.p.count; i++) cuSpawn(balls[i], R.p.oneActive && i > 0);
+      if (learnOn()) lrInit({ line: R.p.lrLine, ou: R.p.lrOu, trace: R.p.lrTrace, profile: R.p.lrProf });
     }
     else if (multi()) {
       R.D = R.p.startD; R.maxD = R.D; spawn(balls[0]); spawn(balls[1]);
@@ -950,7 +1003,10 @@
     const acc = R.runT > 0 ? R.onT / R.runT * 100 : 0;
     const res = { s: R.sc.id, l: R.lvl, t: Date.now(), acc: +acc.toFixed(1), dur: st.dur,
       ranked: R.rankDur > 0 && st.dur === R.rankDur && R.runT >= R.rankDur - 0.05 };   // в рейтинг — только полный забег рейтинговой длины
-    if (customMode()) { const a = cuAcc(); Object.assign(res, { score: +(+cuScore()).toFixed(1), kills: R.kills, miss: R.miss, lost: R.lost, taps: R.taps, maxD: +R.maxD.toFixed(1), acc: a == null ? 0 : +a.toFixed(1) }); }
+    const lrnRes = () => { const a = LR.agg, k = Math.max(1, a.n);
+      return { n: a.n, straight: +(a.straight / k).toFixed(1), over: a.over, under: a.under, stop: +(a.stop / k).toFixed(2),
+        imp: +(a.imp / k).toFixed(1), prec: +(a.prec / k).toFixed(1), ms: Math.round(a.ms / k), q: +(a.q / k * 100).toFixed(1), opts: LR.opts }; };
+    if (customMode()) { const a = cuAcc(); Object.assign(res, { score: +(+cuScore()).toFixed(1), kills: R.kills, miss: R.miss, lost: R.lost, taps: R.taps, maxD: +R.maxD.toFixed(1), acc: a == null ? 0 : +a.toFixed(1) }); if (learnOn()) res.lrn = lrnRes(); }
     else if (corridor()) Object.assign(res, { score: R.kills, kills: R.kills, lost: R.lost, maxD: R.maxD });
     else if (shieldMode()) {
       const tries = R.kills + R.miss + R.late;
@@ -972,11 +1028,7 @@
     }
     else if (clickMode()) {
       const tries = R.kills + R.miss;
-      if (learnMode()) {
-        const a = LR.agg, k = Math.max(1, a.n);
-        res.lrn = { n: a.n, straight: +(a.straight / k).toFixed(1), over: a.over, under: a.under, stop: +(a.stop / k).toFixed(2),
-          imp: +(a.imp / k).toFixed(1), prec: +(a.prec / k).toFixed(1), ms: Math.round(a.ms / k), q: +(a.q / k * 100).toFixed(1), opts: LR.opts };
-      }
+      if (learnMode()) res.lrn = lrnRes();
       Object.assign(res, { score: R.pts, hits: R.kills, miss: R.miss, acc: tries ? +(R.kills / tries * 100).toFixed(1) : 0,
         kps: +(R.kills / Math.max(1, R.runT)).toFixed(2) });
     }
@@ -1035,14 +1087,15 @@
       const dep = -b.z, c = CX;
       c.dt = dt; c.p = p; c.hit = h === b; c.P.x = qx * dep; c.P.y = qy * dep; c.P.valid = qv; c.vc.x = qd.x * dep; c.vc.y = qd.y * dep;
       const pid = b.pat || pat(), spd = b.spd != null ? b.spd : p.speed;
+      const z = zoneLim(-b.z), bx = z.x, by = z.y;   // зона движения в градусах, не дальше стен
+      if (b.pop) App.PAT.popStart(b, 2 * by, spd);
       App.PAT.step[pid](b, c);
       b.x += b.hx * spd * dt; b.y += b.hy * spd * dt;
-      if (b.free) continue;                 // улетающая цель Breakaway не отскакивает
-      const z = zoneLim(-b.z), bx = z.x, by = z.y;   // зона движения в градусах, не дальше стен
+      if (b.free) continue;                 // улетающая цель Breakaway и выбегающая из центра не отскакивают
       if (b.x > bx) { b.x = bx; if (b.hx > 0) b.hx = -b.hx; App.PAT.wall(b, pid, -1); }
       if (b.x < -bx) { b.x = -bx; if (b.hx < 0) b.hx = -b.hx; App.PAT.wall(b, pid, 1); }
-      if (b.y > by) { b.y = by; if (b.hy > 0) b.hy = -b.hy; }
-      if (b.y < -by) { b.y = -by; if (b.hy < 0) b.hy = -b.hy; }
+      if (b.y > by) { b.y = by; if (b.hy > 0) b.hy = -b.hy; App.PAT.wallY(b, pid, -1, 2 * by, spd); }
+      if (b.y < -by) { b.y = -by; if (b.hy < 0) b.hy = -b.hy; App.PAT.wallY(b, pid, 1, 2 * by, spd); }
     }
   }
 
@@ -1063,7 +1116,7 @@
     prevQ.x = qx; prevQ.y = qy; prevQ.v = qv;
     const list = active(), p = R.p;
 
-    if (R.phase === 'idle' && R.previewLive) moveAll(list, null, dt, p, qx, qy, qv);
+    if (R.phase === 'idle' && R.previewLive) moveAll(clickMode() ? [] : list, null, dt, p, qx, qy, qv);
     if (R.phase === 'count') {
       R.cd -= dt;
       const sec = Math.ceil(R.cd);
@@ -1071,10 +1124,10 @@
       setT('cd', sec > 0 ? String(sec) : '');
       if (R.cd <= 0) { R.phase = 'run'; setT('cd', ''); App.sfx.tick(true); }
     } else if (R.phase === 'run') {
-      const h = shieldMode() ? hitBall(list, shRad) : customMode() ? hitBall(list, cuRad) : hitBall(list);
+      const h = shieldMode() ? hitBall(list, shRad) : customMode() ? cuHit(list) : hitBall(list);
       moveAll(clickMode() ? [] : list, h, dt, p, qx, qy, qv);
       if (h) R.onT += dt;
-      if (learnMode() && qv) learnSample(qx * p.dist, qy * p.dist, dt);
+      if (learnOn() && qv) learnSample(qx * LD(), qy * LD(), dt);
       if (corridor()) {
         for (const b of list) {
           b.age += dt;
@@ -1113,7 +1166,7 @@
       else if (corridor()) App.sfx.track(!!h, h ? 1 - h.hp : 0);
       else if (scatterMode()) App.sfx.track(R.p.method !== 'tap' && h === balls[0] && balls[0].live, 1 - balls[0].hp);
       else if (breakMode()) App.sfx.track(p.method === 'track' && h === balls[1] && balls[1].live, 1 - balls[1].hp);
-      else if (clickMode()) App.sfx.track(false);
+      else if (clickMode() || pickMode()) App.sfx.track(false);   // тап-цели: без звука трекинга
       else if (customMode()) { const tr = h && h.st !== 'inert' && (h.shOn ? R.p.shType === 'track' : R.p.type === 'track'); App.sfx.track(!!tr, tr ? (h.shOn ? 1 - h.sh : R.p.inf ? 0.25 : 1 - h.hp) : 0); }
       else App.sfx.track(!!h, 0.25);
       const before = Math.ceil(st.dur - R.runT);
@@ -1126,12 +1179,15 @@
     if (R.phase === 'count') App.sfx.track(false);
 
     // отрисовка шаров
-    const h2 = shieldMode() ? hitBall(list, shRad) : customMode() ? hitBall(list, cuRad) : hitBall(list), a = 1 - Math.exp(-dt / 0.04);
+    const h2 = shieldMode() ? hitBall(list, shRad) : customMode() ? cuHit(list) : hitBall(list), a = 1 - Math.exp(-dt / 0.04);
+    coverMesh.visible = coverOn() && R.phase !== 'done';
+    if (coverMesh.visible) { const d = coverDepth(); coverMesh.position.set(0, 0, -d); coverMesh.scale.setScalar(Math.tan(coverAng()) * d); }
     const hov = p.hoverTap === true || p.hoverTap === '1';   // подсвечивать тап-цель под прицелом
     for (const b of balls) {
       const vis = list.includes(b);
+      let op = 1;
       b.mesh.visible = vis; b.bar.visible = vis && (corridor() || (shieldMode() && b.st !== 'inert') || (scatterMode() && b.role === 'big' && p.method !== 'tap') || (breakMode() && b.role === 'fly') || (pickMode() && b.role === 'pick') ||
-        (customMode() && b.st !== 'inert' && (b.shOn || b.win > 0 || (!p.inf && (p.type === 'track' || p.taps > 1)))));
+        (customMode() && p.showHp !== false && b.st !== 'inert' && (b.shOn || b.win > 0 || (!p.inf && (p.type === 'track' || p.taps > 1)))));
       b.shield.visible = vis && ((shieldMode() && b.st === 'active') || (customMode() && b.shOn));
       if (!vis) continue;
       if (shieldMode()) {
@@ -1146,7 +1202,11 @@
           if (b.win > 0) tmpE.multiplyScalar(0.6 + 0.8 * (0.5 + 0.5 * Math.sin(now / 45)));
           if (hov && h2 === b) tmpE.multiplyScalar(1.8);
         } else { tmpC.copy(h2 === b ? COL.on : COL.base); tmpE.copy(h2 === b ? EMI.on : EMI.base); }
-        if (p.life > 0 && !p.inf && b.st !== 'inert') { const fd = Math.min(1.5, p.life / 2), f = Math.max(0, Math.min(1, (b.age - (p.life - fd)) / fd)); tmpC.lerp(COL.inert, f); tmpE.lerp(EMI.inert, f); }
+        // угасание перед концом времени жизни: прозрачнеет или перекрашивается в цвет «Угасающая цель» (Настройки → Цвета)
+        if (p.life > 0 && !p.inf && b.st !== 'inert') {
+          const fd = Math.min(1.5, p.life / 2), f = Math.max(0, Math.min(1, (b.age - (p.life - fd)) / fd));
+          if (st.dying === 'color') { tmpC.lerp(COL.dying, f); tmpE.lerp(EMI.dying, f); } else op = 1 - 0.8 * f;
+        }
       } else if (pickMode() && b.col) {
         const k = b.col === 'a' ? 'pickA' : 'pickB';
         tmpC.copy(COL[k]); tmpE.copy(EMI[k]);
@@ -1161,6 +1221,8 @@
         tmpC.lerp(COL.inert, f); tmpE.lerp(EMI.inert, f);
       }
       b.mat.color.lerp(tmpC, a); b.mat.emissive.lerp(tmpE, a);
+      if (op < 1 !== b.mat.transparent) { b.mat.transparent = op < 1; b.mat.needsUpdate = true; }
+      b.mat.opacity = op;
       b.mesh.position.set(b.x, b.y, b.z); b.mesh.scale.setScalar(b.r || p.rad);
       if (b.bar.visible && (scatterMode() || breakMode() || pickMode())) {
         const r = b.r || p.rad, tap = (breakMode() && p.method === 'tap') || pickMode();
@@ -1203,9 +1265,10 @@
     }
     // HUD
     if (R.phase === 'run' || R.phase === 'count' || R.phase === 'paused') {
-      if (!learnMode()) { setT('hflick', ''); if (hfColor) { hfColor = ''; $('hflick').style.color = ''; } }
+      if (!learnOn()) { setT('hflick', ''); if (hfColor) { hfColor = ''; $('hflick').style.color = ''; } }
+      else if (customMode()) { setT('hflick', LR.msg); if (hfColor !== LR.color) { hfColor = LR.color; $('hflick').style.color = LR.color || ''; } }
       const acc = R.runT > 0 ? R.onT / R.runT * 100 : 0;
-      setT('hname', R.sc.custom ? R.sc.name : R.sc.name + ' · ' + (App.LEVELS.find(l => l.id === R.lvl) || App.presetOf(R.sc.id, R.lvl) || { name: '' }).name);
+      setT('hname', R.sc.custom ? R.sc.name + (R.sc.lvNames && Object.keys(R.sc.lvNames).length > 1 ? ' · ' + R.sc.lvNames[R.lvl] : '') : R.sc.name + ' · ' + (App.LEVELS.find(l => l.id === R.lvl) || App.presetOf(R.sc.id, R.lvl) || { name: '' }).name);
       if (shieldMode()) { setT('hscore', R.kills + ' тап.'); setT('hextra', `${+R.D.toFixed(1)} м · промахи ${R.miss} · поздно ${R.late}`); }
       else if (corridor()) { setT('hscore', R.kills + ' уб.'); setT('hextra', `${+R.D.toFixed(1)} м · на цели ${acc.toFixed(1)}%`); }
       else if (pickMode()) { setT('hscore', R.kills + ' уб.'); setT('hextra', `окно ${Math.round(pickWin() * 1000)} мс · не тот цвет ${R.bad} · промахи ${R.miss} · поздно ${R.late}`); }

@@ -16,8 +16,11 @@
   ];
   const MOVES = [
     ['static', 'Статичные'], ['strafe', 'Стрейфы'], ['wander', 'Плавный рандом'], ['hybrid', 'Гибрид'],
-    ['stick', 'Палка'], ['repel', 'Убегает от прицела'], ['counter', 'Против мыши'], ['hit', 'Разворот при попадании'], ['bias', 'Глобальный уклон']
+    ['stick', 'Палка'], ['repel', 'Убегает от прицела'], ['bias', 'Глобальный уклон'],
+    ['sweepH', 'Маятник ↔'], ['sweepV', 'Маятник ↕'], ['popcorn', 'Попкорн']
   ];
+  // Убраны из меню, но старые сценарии с ними продолжают работать.
+  const LEGACY_MOVES = [['counter', 'Против мыши'], ['hit', 'Разворот при попадании']];
   const REACTIVE = ['hybrid', 'stick', 'repel', 'counter', 'hit'];
 
   const DEFAULTS = {
@@ -27,7 +30,9 @@
     type: 'track', inf: false, ttk: 1, taps: 1, regen: false, regenRate: 0.5, regenDelay: 0.5, hoverTap: false,
     sizeAnim: false, sizeTo: 0.15, sizeSpeed: 0.15, sizeDie: true, distAnim: false, distDelta: -20, distSpeed: 5, distDie: true,
     shield: false, shType: 'track', shT: 0.5, shTaps: 2, shRegen: true, shRegenRate: 1, shRegenDelay: 0.3, window: 0,
-    winTaps: 0, oneActive: false, life: 0, respawn: 0, penalty: 0, missBreak: false,
+    winTaps: 0, oneActive: false, life: 0, respawn: 0, penalty: 0, missBreak: false, showHp: true,
+    shMoveOn: false, shMove: 'wander', shSpeed: 4, fromCenter: false, cover: false, coverK: 3.5, learn: false,
+    lrLine: true, lrOu: true, lrTrace: true, lrProf: 'none',
     progDist: false, distStep: 2, distMax: 60, progShrink: false, shrinkPct: 4, radMin: 0.15, progSpeed: false, speedStep: 0.4, speedMax: 12
   };
 
@@ -58,6 +63,8 @@
     { k: 'regenDelay', sec: 'hp', label: 'Реген начинается через, с', min: 0, max: 5, step: 0.1, show: p => p.regen && !p.inf },
     { k: 'shT', sec: 'sh', label: 'Трекинг до снятия щита, с', min: 0.1, max: 10, step: 0.05, show: p => p.shield && p.shType === 'track' },
     { k: 'shTaps', sec: 'sh', label: 'Тапов до снятия щита', min: 1, max: 10, step: 1, show: p => p.shield && p.shType === 'tap' },
+    { k: 'shSpeed', sec: 'sh', label: 'Скорость под щитом, м/с', min: 0, max: 15, step: 0.5, show: p => p.shield && p.shMoveOn && p.shMove !== 'static' },
+    { k: 'coverK', sec: 'ctr', label: 'Радиус стенки, в радиусах шара', min: 1.5, max: 10, step: 0.5, show: p => p.cover },
     { k: 'shRegenRate', sec: 'sh', label: 'Реген щита, доля в секунду', min: 0.05, max: 3, step: 0.05, show: p => p.shield && p.shRegen },
     { k: 'shRegenDelay', sec: 'sh', label: 'Реген щита через, с', min: 0, max: 5, step: 0.1, show: p => p.shield && p.shRegen },
     { k: 'window', sec: 'sh', label: 'Окно на добивание после щита, с (0 — без ограничения)', min: 0, max: 5, step: 0.1, show: p => p.shield },
@@ -71,14 +78,14 @@
     { k: 'penalty', sec: 'rl', label: 'Штраф за промах, очков', min: 0, max: 5, step: 0.5, show: hasTap },
     { k: 'distStep', sec: 'pg', label: 'Отдалять на, м за убийство', min: 0.5, max: 10, step: 0.5, show: p => p.progDist },
     { k: 'distMax', sec: 'pg', label: 'Не дальше, м', min: 10, max: 200, step: 5, show: p => p.progDist },
-    { k: 'shrinkPct', sec: 'pg', label: 'Уменьшать на, % за убийство', min: 1, max: 25, step: 1, show: p => p.progShrink },
+    { k: 'shrinkPct', sec: 'pg', label: 'Уменьшать на, % за убийство', min: 0.1, max: 25, step: 0.1, show: p => p.progShrink },
     { k: 'radMin', sec: 'pg', label: 'Не меньше, м', min: 0.05, max: 2, step: 0.05, show: p => p.progShrink },
     { k: 'speedStep', sec: 'pg', label: 'Ускорять на, м/с за убийство', min: 0.1, max: 3, step: 0.1, show: p => p.progSpeed && p.move !== 'static' },
     { k: 'speedMax', sec: 'pg', label: 'Не быстрее, м/с', min: 1, max: 25, step: 0.5, show: p => p.progSpeed && p.move !== 'static' }
   ];
   const ZONES = [['plane', 'Плоскость', 'Стенка на дистанции'], ['cyl', 'Цилиндр', 'Дуга вокруг тебя: угол и высота'], ['sphere', 'Сфера', 'Участок сферы: углы по горизонтали и вертикали']];
-  const ENUMS = { map: MAPS.map(m => m.id), move: MOVES.map(m => m[0]), type: ['track', 'tap'], shType: ['track', 'tap'], zoneShape: ZONES.map(z => z[0]) };
-  const BOOLS = ['inf', 'regen', 'shield', 'shRegen', 'oneActive', 'missBreak', 'gridOn', 'progDist', 'progShrink', 'progSpeed', 'hoverTap', 'sizeAnim', 'sizeDie', 'distAnim', 'distDie', 'waveRespawn'];
+  const ENUMS = { map: MAPS.map(m => m.id), move: MOVES.concat(LEGACY_MOVES).map(m => m[0]), shMove: MOVES.concat(LEGACY_MOVES).map(m => m[0]), type: ['track', 'tap'], shType: ['track', 'tap'], zoneShape: ZONES.map(z => z[0]), lrProf: ['none', 'impulse', 'precise'] };
+  const BOOLS = ['inf', 'regen', 'shield', 'shRegen', 'oneActive', 'missBreak', 'gridOn', 'progDist', 'progShrink', 'progSpeed', 'hoverTap', 'sizeAnim', 'sizeDie', 'distAnim', 'distDie', 'waveRespawn', 'showHp', 'shMoveOn', 'fromCenter', 'cover', 'learn', 'lrLine', 'lrOu', 'lrTrace'];
 
   // Приводит любые входные данные (в том числе из чужого кода сценария) к допустимым параметрам.
   function sanitize(src) {
@@ -107,7 +114,9 @@
     { name: 'Нарастание', d: 'Каждое убийство: шар меньше и быстрее, ошибка откатывает', p: { map: 'hall', count: 1, move: 'hybrid', speed: 3, type: 'track', ttk: 0.7, dist: 18, rad: 0.7, progShrink: true, shrinkPct: 5, radMin: 0.2, progSpeed: true, speedStep: 0.5, speedMax: 12, life: 6 } }
   ];
 
-  const moveName = id => (MOVES.find(m => m[0] === id) || ['', id])[1];
+  const moveName = id => (MOVES.concat(LEGACY_MOVES).find(m => m[0] === id) || ['', id])[1];
+  // Разбор флика (как в Bardoz Learning) — только для тап-целей на плоской зоне.
+  const canLearn = p => hasTap(p) && p.zoneShape === 'plane';
   const mapOf = id => MAPS.find(m => m.id === id) || MAPS[0];
   const n = v => String(+(+v).toFixed(2)).replace('.', ',');
   function describe(p) {
@@ -123,6 +132,11 @@
     if (p.sizeAnim) bits.push(`радиус → ${n(p.sizeTo)} м за ${n(Math.abs(p.sizeTo - p.rad) / p.sizeSpeed)} с${p.sizeDie ? ', потом исчезает' : ''}`);
     if (p.distAnim) bits.push(`${p.distDelta < 0 ? 'приближается' : 'отдаляется'} на ${n(Math.abs(p.distDelta))} м за ${n(Math.abs(p.distDelta) / p.distSpeed)} с${p.distDie ? ', потом исчезает' : ''}`);
     if (p.oneActive && p.count > 1) bits.push('активна одна цель');
+    if (p.shield && !p.inf && p.shMoveOn) bits.push(`под щитом: ${moveName(p.shMove).toLowerCase()}`);
+    if (p.fromCenter) bits.push('выбегают из центра');
+    if (p.cover) bits.push(`круглая стенка ×${n(p.coverK)}`);
+    if (p.learn && canLearn(p)) bits.push('разбор фликов');
+    if (!p.showHp) bits.push('без полоски HP');
     if (p.waveRespawn && p.count > 1) bits.push(`волнами, пауза ${n(p.waveDelay)} с`);
     if (p.radVar > 0) bits.push(`радиус ±${n(p.radVar)}%`);
     if (p.speedVar > 0 && p.move !== 'static') bits.push(`скорость ±${n(p.speedVar)}%`);
@@ -146,15 +160,23 @@
       const b = (App.SCENARIOS || []).find(x => x.id === c.base);
       if (b) return { id: c.id, base: b.id, cat: c.cat || 'mine', kind: b.kind, custom: true, targets: b.targets, name: c.name, desc: b.desc, pattern: b.pattern, common: Object.assign({}, b.common, b.levels.normal, cleanRaw(c.params)), levels: { normal: {} } };
     }
-    const p = sanitize(c.params);
-    return { id: c.id, cat: c.cat || 'mine', kind: 'custom', custom: true, targets: p.count, name: c.name, desc: 'Сценарий из конструктора. Изменить его, сделать копию или поделиться кодом можно кнопками ниже.', common: p, levels: { normal: {} } };
+    const p = sanitize(c.params), levels = { normal: {} }, lvNames = { normal: 'Средний' };
+    for (const l of levelList(c)) { levels[l.id] = sanitize(l.params); lvNames[l.id] = STD[l.id] || l.name; }
+    return { id: c.id, cat: c.cat || 'mine', kind: 'custom', custom: true, targets: p.count, name: c.name, desc: c.desc || 'Сценарий из конструктора. Изменить его, сделать копию или поделиться кодом можно кнопками ниже.', common: p, levels, lvNames };
   }
   const list = () => (st.custom || []).map(toScenario);
+  // Уровни своего сценария: c.levels = [{ id: 'easy' | 'hard' | 'v-…', name, params }]; «Средний» — это c.params.
+  const STD = { easy: 'Лёгкий', normal: 'Средний', hard: 'Сложный' };
+  const levelList = c => (Array.isArray(c && c.levels) ? c.levels : []).filter(l => l && typeof l.id === 'string' && l.params && typeof l.params === 'object');
+  function cleanLevels(arr) {
+    return (Array.isArray(arr) ? arr : []).filter(l => l && typeof l.id === 'string' && /^(easy|hard|v-[\w-]{1,20})$/.test(l.id) && l.params)
+      .slice(0, 12).map(l => ({ id: l.id, name: STD[l.id] || String(l.name || 'Режим').slice(0, 30), params: sanitize(l.params) }));
+  }
 
   // Обмен сценариями: строка «AIMLITE1:<base64 JSON>».
   const PREFIX = 'AIMLITE1:';
   function encode(c) {
-    const json = JSON.stringify(c.base ? { name: c.name, dur: c.dur, cat: c.cat || 'mine', base: c.base, params: cleanRaw(c.params) } : { name: c.name, dur: c.dur, cat: c.cat || 'mine', params: sanitize(c.params) });
+    const json = JSON.stringify(c.base ? { name: c.name, dur: c.dur, cat: c.cat || 'mine', base: c.base, params: cleanRaw(c.params) } : { name: c.name, dur: c.dur, cat: c.cat || 'mine', params: sanitize(c.params), levels: cleanLevels(c.levels) });
     return PREFIX + btoa(unescape(encodeURIComponent(json)));
   }
   function decode(code) {
@@ -166,11 +188,11 @@
       const dur = [60, 120, 300].includes(+o.dur) ? +o.dur : 60;
       const cat = typeof o.cat === 'string' ? o.cat : 'mine', name = String(o.name || 'Сценарий').slice(0, 40);
       if (typeof o.base === 'string' && (App.SCENARIOS || []).some(x => x.id === o.base)) return { name, dur, cat, base: o.base, params: cleanRaw(o.params) };
-      return { name, dur, cat, params: sanitize(o.params) };
+      return { name, dur, cat, params: sanitize(o.params), levels: cleanLevels(o.levels) };
     } catch (e) { return null; }
   }
 
-  App.CREATOR = { MAPS, MOVES, ZONES, REACTIVE, DEFAULTS, NUM, TEMPLATES, sanitize, cleanRaw, describe, unit, hasTap, mapOf, encode, decode, toScenario, list };
+  App.CREATOR = { STD, levelList, cleanLevels, canLearn, moveName, MAPS, MOVES, ZONES, REACTIVE, DEFAULTS, NUM, TEMPLATES, sanitize, cleanRaw, describe, unit, hasTap, mapOf, encode, decode, toScenario, list };
   App.allScenarios = () => App.SCENARIOS.concat(list());
   App.findScenario = id => App.allScenarios().find(s => s.id === id) || null;
 })();

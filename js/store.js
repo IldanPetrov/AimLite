@@ -16,11 +16,14 @@ window.App = window.App || {};
     video: { grid: 'tex', gridA: 0.7, aa: true, scale: 1, aniso: 8 },   // сетка, её яркость, MSAA, масштаб рендера, анизотропия
     keys: { restart: 'KeyR', quit: 'KeyQ', end: 'KeyE', start: 'Enter' },   // горячие клавиши (KeyboardEvent.code)
     calib: {},                                        // калибровка уровней: { scenarioId: { levelId: params } }
+    dying: 'fade',                                    // цель с временем жизни перед исчезновением: 'fade' прозрачнеет, 'color' перекрашивается
     calibMode: false,                                 // режим калибровки уровней (Настройки → Разработчику)
     openCat: null,                                    // открытая категория в списке (открыта только одна)
     fav: [],                                          // избранные сценарии (id)
     playlists: [],                                    // [{ id, name, items: [{ s, l, n, dur }] }]
     over: {},                                         // правки встроенных сценариев: { id: { name, desc, cat } }
+    learnBy: {},                                      // настройки разбора фликов по сценариям: { id: { line, ou, trace, profile } }
+    mig: {},                                          // выполненные миграции данных
     runs: []                                          // история забегов
   };
   const clone = o => JSON.parse(JSON.stringify(o));

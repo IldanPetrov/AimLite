@@ -69,4 +69,18 @@ test('волны, разброс и категория в коде сценар�
   const d = CR.decode(CR.encode({ name: 'x', dur: 60, cat: 'sflick', params: p }));
   assert.strictEqual(d.cat, 'sflick');
 });
+test('уровни своего сценария переживают код: Лёгкий / Сложный / свои режимы, мусор отбрасывается', () => {
+  const lv = [{ id: 'easy', name: 'что угодно', params: { rad: 0.9 } }, { id: 'v-abc', name: 'Мелкие', params: { rad: 0.2 } }, { id: 'evil', params: {} }, { id: 'hard' }];
+  const d = CR.decode(CR.encode({ name: 'x', dur: 60, params: CR.sanitize({}), levels: lv }));
+  assert.deepStrictEqual(d.levels.map(l => [l.id, l.name, l.params.rad]), [['easy', 'Лёгкий', 0.9], ['v-abc', 'Мелкие', 0.2]]);
+});
+test('доли процента в прогрессии, разбор фликов только для тапов на плоскости, старые паттерны работают', () => {
+  assert.strictEqual(CR.sanitize({ progShrink: true, shrinkPct: 0.6 }).shrinkPct, 0.6);
+  assert.strictEqual(CR.canLearn(CR.sanitize({ type: 'tap', learn: true })), true);
+  assert.strictEqual(CR.canLearn(CR.sanitize({ type: 'track', learn: true })), false);
+  assert.strictEqual(CR.canLearn(CR.sanitize({ type: 'tap', zoneShape: 'cyl' })), false);
+  assert.strictEqual(CR.sanitize({ move: 'counter' }).move, 'counter');
+  assert.ok(!CR.MOVES.some(m => m[0] === 'counter' || m[0] === 'hit'));
+  assert.strictEqual(CR.sanitize({}).showHp, true);
+});
 console.log(`\n${n} тестов пройдено`);

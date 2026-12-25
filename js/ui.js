@@ -1,6 +1,10 @@
 // Меню: боковая панель (категории сценариев / разделы), основная область (сценарий, итоги забега,
 // статистика, настройки), конструктор, модальные подтверждения и горячие клавиши.
 (() => {
+  // Временно: редактирование встроенных сценариев открыто всем (название, описание, категория, уровни).
+  // После переноса правок в значения по умолчанию поставить false — останется переключатель в «Разработчику».
+  const EDIT_BUILTINS = false;
+  const editOn = () => EDIT_BUILTINS || App.state.calibMode;
   const st = App.state, $ = i => document.getElementById(i), CR = App.CREATOR;
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const num = v => String(+(+v).toFixed(2)).replace('.', ',');
@@ -18,11 +22,18 @@
   const catOf = id => App.CATEGORIES.find(c => c.id === id) || App.CATEGORIES[App.CATEGORIES.length - 1];
   const lvlName = id => {
     const l = App.LEVELS.find(x => x.id === id); if (l) return l.name;
+    for (const c of st.custom || []) { const o = CR.levelList(c).find(x => x.id === id); if (o) return o.name; }
     for (const sid in (st.presets || {})) { const p = App.presetOf(sid, id); if (p) return p.name; }
     return id;
   };
   const presetsOf = sid => (st.presets[sid] = st.presets[sid] || []);
-  const levelsOf = sc => sc.custom ? [{ id: 'normal', name: '—', std: true }] : App.LEVELS.map(l => ({ id: l.id, name: l.name, std: true })).concat(presetsOf(sc.id).map(p => ({ id: p.id, name: p.name, std: false })));
+  // Уровни своего сценария: Лёгкий / Средний (это сам сценарий) / Сложный и свои режимы — все хранятся в c.levels.
+  function ownLevels(sc) {
+    const c = customOf(sc.id), L = CR.levelList(c), has = id => L.find(l => l.id === id);
+    return [has('easy') && { id: 'easy', name: 'Лёгкий', own: true }, { id: 'normal', name: 'Средний', std: true }, has('hard') && { id: 'hard', name: 'Сложный', own: true }]
+      .filter(Boolean).concat(L.filter(l => l.id.startsWith('v-')).map(l => ({ id: l.id, name: l.name, own: true })));
+  }
+  const levelsOf = sc => sc.custom ? (sc.base ? [{ id: 'normal', name: '—', std: true }] : ownLevels(sc)) : App.LEVELS.map(l => ({ id: l.id, name: l.name, std: true })).concat(presetsOf(sc.id).map(p => ({ id: p.id, name: p.name, std: false })));
   const rankDur = (sc, lv) => { if (sc.custom) { const c = customOf(sc.id); return c ? c.dur : 60; } const p = App.presetOf(sc.id, lv); return p ? p.dur : 60; };
   const durLabel = v => v === 0 ? 'без ограничения' : v % 60 === 0 ? `${v / 60} мин` : `${v} с`;
   const DURS = [[60, '1 мин'], [120, '2 мин'], [300, '5 мин'], [0, 'Без ограничения']];
@@ -145,7 +156,7 @@
       if (!list.length && (c.id !== 'mine' || q)) continue;
       h += group(c.id, c.name, c.hint, list.length, list.map(s => item(s, c.id)).join(''));
     }
-    h += `<button class="it add${creator && !creator.id && !creator.calib ? ' on' : ''}" data-cnew="1">+ Создать сценарий</button>`;
+    h += `<button class="it add${creator && !creator.id && !creator.calib && !creator.own ? ' on' : ''}" data-cnew="1">+ Создать сценарий</button>`;
     return h;
   }
   // Открыта только одна группа: выбранная вручную, иначе та, где текущий сценарий или плейлист.
@@ -188,25 +199,31 @@
       h += `<div class="row" style="margin-top:14px"><button class="btn sm" data-cedit="${sc.id}">${ICON_EDIT} Изменить</button><button class="btn sm" data-cdup="${sc.id}">Копия</button><button class="btn sm" data-cshare="${sc.id}">Поделиться</button>${plSel}<button class="btn sm icon" data-cdel="${sc.id}" aria-label="Удалить сценарий">${ICON_DEL}</button></div>`;
       if (shareCode && shareCode.id === sc.id) h += `<div class="panel"><h3>Код сценария</h3><textarea id="share-code" readonly>${esc(shareCode.code)}</textarea><div class="row" style="margin-top:10px"><button class="btn" id="share-copy">Скопировать</button><span class="hint" id="share-ok"></span></div><p class="note">Друг вставит код в «+ Создать сценарий» → «Вставить код».</p></div>`;
     } else {
-      h += `<div class="row" style="margin-top:14px">${st.calibMode ? `<button class="btn sm" data-meta="1">${ICON_EDIT} Название и категория</button>` : ''}<button class="btn sm" data-bcopy="1" title="Сделать свою копию текущего уровня — её можно менять как свой сценарий">Копия</button>${plSel}</div>`;
+      h += `<div class="row" style="margin-top:14px">${editOn() ? `<button class="btn sm" data-meta="1">${ICON_EDIT} Название и категория</button>` : ''}<button class="btn sm" data-bcopy="1" title="Сделать свою копию текущего уровня — её можно менять как свой сценарий">Копия</button>${plSel}</div>`;
       if (meta) h += metaHtml(sc);
     }
     h += `<section class="panel">`;
     if (!sc.custom) {
-      h += `<div class="row-h"><h3>Уровень</h3><span class="sp"></span>${st.calibMode && stdLvl ? `<button class="btn sm" data-calib="1">${ICON_EDIT} Калибровать «${esc(lvlName(lv))}»</button>${isCalib(sc.id, lv) ? '<button class="btn sm ghost" data-calib-reset="1">Сбросить калибровку</button>' : ''}` : ''}</div>
+      h += `<div class="row-h"><h3>Уровень</h3><span class="sp"></span>${editOn() && stdLvl ? `<button class="btn sm" data-calib="1">${ICON_EDIT} Изменить уровень «${esc(lvlName(lv))}»</button>${isCalib(sc.id, lv) ? '<button class="btn sm ghost" data-calib-reset="1">Вернуть исходный</button>' : ''}` : ''}</div>
         <div class="seg" style="margin-top:10px">${levelsOf(sc).map(l => `<button class="chip${l.id === lv ? ' on' : ''}${l.std ? '' : ' mine'}" data-level="${l.id}">${isCalib(sc.id, l.id) ? '<span class="dot" title="Откалибровано"></span>' : ''}${esc(l.name)}</button>` +
           (!l.std && l.id === lv ? `<button class="chip icon" data-pedit="${l.id}" aria-label="Изменить режим">${ICON_EDIT}</button><button class="chip icon" data-pdel="${l.id}" aria-label="Удалить режим">${ICON_DEL}</button>` : '')).join('')}
           <button class="chip add" data-pnew="1">+ Свой режим</button></div>`;
+    } else if (!sc.base) {
+      const L = levelsOf(sc), has = id => L.some(l => l.id === id);
+      h += `<div class="row-h"><h3>Уровень</h3><span class="sp"></span>${lv !== 'normal' ? `<button class="btn sm" data-oedit="${lv}">${ICON_EDIT} Изменить уровень «${esc(lvlName(lv))}»</button><button class="btn sm ghost" data-odel="${lv}">Удалить уровень</button>` : ''}</div>
+        <div class="seg" style="margin-top:10px">${L.map(l => `<button class="chip${l.id === lv ? ' on' : ''}${l.id.startsWith('v-') ? ' mine' : ''}" data-level="${l.id}">${esc(l.name)}</button>`).join('')}
+          ${has('easy') ? '' : '<button class="chip add" data-onew="easy">+ Лёгкий</button>'}${has('hard') ? '' : '<button class="chip add" data-onew="hard">+ Сложный</button>'}<button class="chip add" data-onew="v">+ Свой режим</button></div>
+        ${L.length === 1 ? '<p class="hint">«Средний» — это сам сценарий («Изменить» выше). Новый уровень создаётся копией текущего, дальше меняйте его в конструкторе.</p>' : ''}`;
     }
     h += tagsHtml(paramSummary(sc, p));
-    if (sc.kind === 'learn') h += pr ? `<p class="note">${esc(learnText(pr.learn || learnOpts()))}</p>` : learnToggles();
+    if (App.isLearn(sc, p)) h += pr && pr.learn ? `<p class="note">${esc(learnText(pr.learn))}</p>` : learnToggles();
     const d = durOf(sc), rd = rankDur(sc, lv);
     h += `<h3>Время забега</h3><div class="seg">${DURS.map(([v, t]) => `<button class="chip${d === v ? ' on' : ''}" data-dur="${v}">${t}${v === rd && rd > 0 ? ' · рейтинг' : ''}</button>`).join('')}</div>
       <p class="unr">${d === rd && rd > 0 ? `${durLabel(rd)} идёт в рекорды и историю.` : `Тренировка без записи: итог покажется, в рекорды идёт только ${rd > 0 ? durLabel(rd) : '—'}.`}</p>
       <div class="startbar"><button class="btn primary xl" id="start">Старт ${kbd('start')}</button><span class="bl">${b && d === rd ? `Рекорд <b>${fmt(sc, b)}</b>` : esc(bestLine(sc, lv))}</span>
       ${lastRes && lastRes.s === sc.id ? '<button class="btn ghost sm" id="show-res" style="margin-left:auto">Итоги последнего забега</button>' : ''}</div></section>`;
     if (editor) h += editorHtml(sc);
-    h += `<section class="panel"><h3>${sc.custom ? 'Результаты' : `Результаты · ${esc(lvlName(lv))}`}</h3>`;
+    h += `<section class="panel"><h3>${sc.custom && levelsOf(sc).length < 2 ? 'Результаты' : `Результаты · ${esc(lvlName(lv))}`}</h3>`;
     if (rs.length) {
       const avg = avgOf(rs.slice(-10));
       h += `<div class="kpis"><div class="kpi"><div class="v">${fmt(sc, b)}</div><div class="l">рекорд</div></div>
@@ -227,7 +244,7 @@
     if (sc.kind === 'corridor') t.push(['Убито', r.kills], ['Упущено', r.lost], ['Дальше всего', num(r.maxD) + ' м']);
     if (sc.kind === 'shield') t.push(['Промахов', r.miss], ['Поздно', r.late], ['Реакция', ms(r.react)], ['Дальше всего', num(r.maxD) + ' м']);
     if (sc.kind === 'click' || sc.kind === 'learn') t.push(['Попаданий', r.hits], ['Промахов', r.miss], ['Убийств в секунду', num(r.kps)]);
-    if (sc.kind === 'learn' && r.lrn) { const l = r.lrn, o = l.opts || {}; if (o.line) t.push(['Прямая', num(l.straight) + '%']); if (o.ou) t.push(['Перелётов / недолётов', `${l.over} / ${l.under}`]); if (o.profile === 'impulse') t.push(['Импульс', num(l.imp) + '%']); if (o.profile === 'precise') t.push(['Precise', num(l.prec) + '%']); t.push(['Средний флик', l.ms + ' мс'], ['Качество', num(l.q) + '%']); }
+    if (r.lrn) { const l = r.lrn, o = l.opts || {}; if (o.line) t.push(['Прямая', num(l.straight) + '%']); if (o.ou) t.push(['Перелётов / недолётов', `${l.over} / ${l.under}`]); if (o.profile === 'impulse') t.push(['Импульс', num(l.imp) + '%']); if (o.profile === 'precise') t.push(['Precise', num(l.prec) + '%']); t.push(['Средний флик', l.ms + ' мс'], ['Качество', num(l.q) + '%']); }
     if (sc.kind === 'pick') t.push(['Не тот цвет', r.bad], ['Промахов', r.miss], ['Поздно', r.late], ['Реакция', ms(r.react)], ['Самое короткое окно', ms(r.minWin)]);
     if (sc.kind === 'scatter') t.push(['Больших', r.big], ['Промахов', r.miss], ['Упущено', r.lost]);
     if (sc.kind === 'breakaway') t.push(['Макс. сложность', r.maxK], ['Промахов', r.miss], ['Поздно', r.late]);
@@ -343,7 +360,14 @@
   }
 
   // ---------- Конструктор ----------
-  function openCreator(id, calib) {
+  function openCreator(id, calib, own) {
+    if (own) {                         // уровень своего сценария: own = { cid, lvl, isNew, from }
+      const c = customOf(own.cid), L = CR.levelList(c), cur = L.find(l => l.id === own.lvl);
+      const src = cur ? cur.params : own.from === 'normal' || !own.from ? c.params : (L.find(l => l.id === own.from) || {}).params || c.params;
+      const nV = L.filter(l => l.id.startsWith('v-')).length + 1;
+      creator = { id: null, own, name: cur ? cur.name : CR.STD[own.lvl] || `Режим ${nV}`, scName: c.name, params: CR.sanitize(src), dur: c.dur, cat: c.cat, imp: '' };
+      shareCode = null; editor = null; return;
+    }
     if (calib) {
       const sc = App.findScenario(calib.sid);
       creator = { id: null, calib, name: sc.name, params: CR.sanitize(App.scenParams(sc, calib.lvl)), dur: 60, cat: sc.cat, imp: '' };
@@ -367,13 +391,15 @@
       `<label>${q.label}<input type="number" data-cnum="${q.k}" min="${q.min}" max="${q.max}" step="${q.step}" value="${p[q.k]}"></label>`).join('');
     const chip = (k, v, t) => `<button class="chip${p[k] === v ? ' on' : ''}" data-cset="${k}:${v}">${t}</button>`;
     const chk = (k, t, d) => `<label class="chk"><input type="checkbox" data-cbool="${k}"${p[k] ? ' checked' : ''}><span><b>${t}</b>${d ? `<br><span class="d">${d}</span>` : ''}</span></label>`;
-    let h = `<section class="panel"><div class="eyebrow">${c.calib ? 'Калибровка уровня' : c.id ? 'Изменить сценарий' : 'Новый сценарий'}</div>
-      <h2 style="margin-top:4px">${c.calib ? `${esc(c.name)} · ${esc(lvlName(c.calib.lvl))}` : 'Конструктор'}</h2>
+    const fixed = c.calib || c.own;    // уровень: без шаблонов, категории и длительности
+    let h = `<section class="panel"><div class="eyebrow">${c.calib ? 'Калибровка уровня' : c.own ? (c.own.isNew ? 'Новый уровень' : 'Изменить уровень') : c.id ? 'Изменить сценарий' : 'Новый сценарий'}</div>
+      <h2 style="margin-top:4px">${c.calib ? `${esc(c.name)} · ${esc(lvlName(c.calib.lvl))}` : c.own ? `${esc(c.scName)} · ${esc(c.name)}` : 'Конструктор'}</h2>
+      ${c.own && (c.own.lvl === 'v' || c.own.lvl.startsWith('v-')) ? `<div class="fields" style="margin-top:10px"><label>Название режима<input type="text" id="c-name" maxlength="30" value="${esc(c.name)}"></label></div>` : ''}
       <p class="legend-zone"><span><i style="background:rgba(255,59,77,.45)"></i>зона появления и движения</span>${p.gridOn ? '<span><i style="background:#fff;border:1px solid var(--line)"></i>узлы сетки</span>' : ''}${p.progDist ? '<span><i style="border:1px solid rgba(255,59,77,.6)"></i>предел отдаления</span>' : ''}</p>`;
-    if (!c.id && !c.calib) h += `<h3>Начать с шаблона</h3><div class="seg">${CR.TEMPLATES.map((t, i) => `<button class="chip" data-ctpl="${i}" title="${esc(t.d)}">${esc(t.name)}</button>`).join('')}</div>
+    if (!c.id && !fixed) h += `<h3>Начать с шаблона</h3><div class="seg">${CR.TEMPLATES.map((t, i) => `<button class="chip" data-ctpl="${i}" title="${esc(t.d)}">${esc(t.name)}</button>`).join('')}</div>
       <details style="margin-top:12px"><summary class="hint" style="cursor:pointer">Вставить код сценария</summary><textarea id="c-import" placeholder="AIMLITE1:…" style="margin-top:8px">${esc(c.imp || '')}</textarea>
       <div class="row" style="margin-top:8px"><button class="btn sm" id="c-import-go">Загрузить из кода</button><span class="hint" id="c-import-msg"></span></div></details>`;
-    if (!c.calib) h += `<div class="sec"><div class="fields" style="margin-top:14px"><label>Название<input type="text" id="c-name" maxlength="40" value="${esc(c.name)}"></label></div>
+    if (!fixed) h += `<div class="sec"><div class="fields" style="margin-top:14px"><label>Название<input type="text" id="c-name" maxlength="40" value="${esc(c.name)}"></label></div>
       <h3>Категория</h3><div class="seg">${App.CATEGORIES.map(k => `<button class="chip${c.cat === k.id ? ' on' : ''}" data-ccat="${k.id}" title="${esc(k.hint)}">${esc(k.name)}</button>`).join('')}</div></div>`;
     h += `<div class="sec"><h3>Карта</h3><div class="mapgrid">${CR.MAPS.map(m => `<button class="chip${p.map === m.id ? ' on' : ''}" data-cset="map:${m.id}"><b>${m.name}</b><small>${m.desc}</small></button>`).join('')}</div>
       <div class="fields" style="margin-top:10px">${numF('map')}</div>${CR.mapOf(p.map).back ? '' : '<p class="hint">Дальней стены нет — цели можно отодвигать до 190 м.</p>'}</div>`;
@@ -382,30 +408,37 @@
     h += `<div class="sec"><h3>Сетка появления</h3><div class="lgrid">${chk('gridOn', 'Появляться только в узлах сетки', 'Зона делится на столбцы × строки, цели встают в центры свободных клеток.')}</div>
       ${p.gridOn ? `<div class="fields" style="margin-top:10px">${numF('grid')}</div>${p.count > p.gridCols * p.gridRows ? '<p class="hint">Узлов меньше, чем шаров: часть встанет в занятые узлы.</p>' : ''}` : ''}</div>`;
     const wideArc = p.zoneShape !== 'plane' && p.arcW > 150 && !['field', 'void'].includes(p.map);
-    h += `<div class="sec"><h3>Движение</h3><div class="seg">${CR.MOVES.map(([v, t]) => chip('move', v, t)).join('')}</div>
+    const moves = k => CR.MOVES.concat(CR.MOVES.some(m => m[0] === p[k]) ? [] : [[p[k], CR.moveName(p[k]) + ' (устар.)']]);
+    h += `<div class="sec"><h3>Движение</h3><div class="seg">${moves('move').map(([v, t]) => chip('move', v, t)).join('')}</div>
       <h3>Форма зоны</h3><div class="mapgrid">${CR.ZONES.map(([v, t, d]) => `<button class="chip${p.zoneShape === v ? ' on' : ''}" data-cset="zoneShape:${v}"><b>${t}</b><small>${d}</small></button>`).join('')}</div>
       <div class="fields" style="margin-top:10px">${numF('mv')}</div>
       <p class="hint">${p.zoneShape === 'plane' ? 'Зона в градусах: на любой дистанции одинаковая для глаза и руки.' : 'Цели летают по дуге на расстоянии «Дистанция». 360° — замкнутый круг вокруг тебя.'}</p>
-      ${wideArc ? '<p class="hint" style="color:var(--bad)">У этой карты за спиной и по бокам стены — для широкой дуги лучше «Поле» или «Космос».</p>' : ''}</div>`;
+      ${wideArc ? '<p class="hint" style="color:var(--bad)">У этой карты за спиной и по бокам стены — для широкой дуги лучше «Поле» или «Космос».</p>' : ''}
+      <div class="lgrid" style="margin-top:10px">${chk('fromCenter', 'Выбегают из центра', 'Цель появляется в центре зоны и бежит по прямой к краю, не отскакивая. Ставьте время жизни.')}${p.zoneShape === 'plane' ? chk('cover', 'Круглая стенка в центре', 'Непрозрачный диск перед целями: за ним ничего не видно и сквозь него не попасть.') : ''}</div>
+      <div class="fields" style="margin-top:10px">${numF('ctr')}</div></div>`;
     h += `<div class="sec"><h3>Шар</h3><div class="seg">${chip('type', 'track', 'Трекинг')}${chip('type', 'tap', 'Тап')}</div>
-      <div class="lgrid" style="margin-top:10px">${p.type === 'track' ? chk('inf', 'Бесконечное HP', 'Убить нельзя, счёт — доля времени на цели.') : ''}${p.inf ? '' : chk('regen', 'Реген HP', 'Если цель не трогать, HP восстанавливается.')}${CR.hasTap(p) ? chk('hoverTap', 'Подсветка тап-цели под прицелом', 'Цель светится ярче, когда прицел на ней.') : ''}</div>
+      <div class="lgrid" style="margin-top:10px">${p.type === 'track' ? chk('inf', 'Бесконечное HP', 'Убить нельзя, счёт — доля времени на цели.') : ''}${chk('showHp', 'Показывать HP', 'Полоска над целью: HP, щит и окно на добивание.')}${p.inf ? '' : chk('regen', 'Реген HP', 'Если цель не трогать, HP восстанавливается.')}${CR.hasTap(p) ? chk('hoverTap', 'Подсветка тап-цели под прицелом', 'Цель светится ярче, когда прицел на ней.') : ''}</div>
       <div class="fields" style="margin-top:10px">${numF('hp')}</div></div>`;
     h += `<div class="sec"><h3>Изменение со временем</h3><div class="lgrid">${chk('sizeAnim', 'Менять размер', 'Радиус идёт от стартового к конечному.')}${p.sizeAnim ? chk('sizeDie', 'Исчезает в конце', 'Считается упущенной.') : ''}
       ${chk('distAnim', 'Менять дистанцию', 'Приближается (минус) или отдаляется.')}${p.distAnim ? chk('distDie', 'Исчезает в конце сдвига', 'Считается упущенной.') : ''}</div>
       <div class="fields" style="margin-top:10px">${numF('anim')}</div></div>`;
     const shv = p.shield ? p.shType : 'none';
     if (!p.inf) h += `<div class="sec"><h3>Щит</h3><div class="seg">${[['none', 'Без щита'], ['track', 'Снимается трекингом'], ['tap', 'Снимается тапами']].map(([v, t]) => `<button class="chip${shv === v ? ' on' : ''}" data-cshield="${v}">${t}</button>`).join('')}</div>
-      ${p.shield ? `<div class="lgrid" style="margin-top:10px">${chk('shRegen', 'Реген щита', 'Повреждённый щит восстанавливается; снятый отрастает, если ядро не трогать.')}</div>
+      ${p.shield ? `<div class="lgrid" style="margin-top:10px">${chk('shRegen', 'Реген щита', 'Повреждённый щит восстанавливается; снятый отрастает, если ядро не трогать.')}${chk('shMoveOn', 'Отдельный паттерн движения на щит', 'Пока щит стоит, цель двигается по своему паттерну; щит снят — по основному.')}</div>
+      ${p.shMoveOn ? `<h3>Движение под щитом</h3><div class="seg">${moves('shMove').map(([v, t]) => chip('shMove', v, t)).join('')}</div>` : ''}
       <div class="fields" style="margin-top:10px">${numF('sh')}</div>` : ''}</div>`;
     h += `<div class="sec"><h3>Правила</h3><div class="fields">${numF('rl')}</div>
       ${CR.hasTap(p) ? `<div class="lgrid" style="margin-top:10px">${chk('missBreak', 'Промах ломает ближайший шар', 'При промахе исчезает цель, ближайшая к прицелу.')}</div>` : ''}</div>`;
-    if (!p.inf) h += `<div class="sec"><h3>Прогрессия при хорошей игре</h3><p class="hint" style="margin-top:0">Убийство — шаг вперёд, упущенная цель — шаг назад.</p>
+    if (CR.hasTap(p)) h += `<div class="sec"><h3>Разбор фликов (Learning mode)</h3>${CR.canLearn(p) ? `<div class="lgrid">${chk('learn', 'Разбирать каждый флик', 'Как в Bardoz Learning: на какую цель пошёл, насколько ровно, перелёт или недолёт. Только для тапов.')}</div>
+      ${p.learn ? `<div class="lgrid" style="margin-top:10px">${chk('lrLine', 'Прямая', 'Коридор от прошлой цели к новой и оценка прямоты.')}${chk('lrOu', 'Перелёт / недолёт', 'Метка, где остановился прицел.')}${chk('lrTrace', 'Трейс мыши', 'Линия пути прицела, цвет по скорости.')}</div>
+      <h3>Профиль скорости</h3><div class="seg">${[['none', 'Не оценивать'], ['impulse', 'Next Target Impulse'], ['precise', 'Precise Flick']].map(([v, t]) => chip('lrProf', v, t)).join('')}</div>` : ''}` : '<p class="hint" style="margin-top:0">Доступен только для зоны «Плоскость».</p>'}</div>`;
+    if (!p.inf) h += `<div class="sec"><h3>Прогрессия при хорошей игре</h3><p class="hint" style="margin-top:0">Убийство — шаг вперёд, промах или упущенная цель — шаг назад.</p>
       <div class="lgrid" style="margin-top:10px">${chk('progDist', 'Отдалять', '')}${chk('progShrink', 'Уменьшать', '')}${p.move !== 'static' ? chk('progSpeed', 'Ускорять', '') : ''}</div>
       <div class="fields" style="margin-top:10px">${numF('pg')}</div></div>`;
-    if (!c.calib) h += `<div class="sec"><h3>Длительность для рейтинга</h3><div class="seg">${DURS.filter(([v]) => v > 0).map(([v, t]) => `<button class="chip${c.dur === v ? ' on' : ''}" data-cdur="${v}">${t}</button>`).join('')}</div></div>`;
+    if (!fixed) h += `<div class="sec"><h3>Длительность для рейтинга</h3><div class="seg">${DURS.filter(([v]) => v > 0).map(([v, t]) => `<button class="chip${c.dur === v ? ' on' : ''}" data-cdur="${v}">${t}</button>`).join('')}</div></div>`;
     h += `<div class="actionbar"><p class="sum" id="c-sum">${esc(CR.describe(p))}</p>
-      ${c.id ? '<p class="warn">Изменение параметров или длительности обнулит статистику сценария (переименование — нет).</p>' : ''}
-      <button class="btn primary" id="c-save">${c.calib ? 'Сохранить калибровку' : 'Сохранить'}</button><button class="btn" id="c-cancel">Отмена</button></div></section>`;
+      ${c.id ? '<p class="warn">Изменение параметров обнулит статистику уровня «Средний», длительности — всех уровней. Переименование статистику не трогает.</p>' : ''}
+      <button class="btn primary" id="c-save">${c.calib ? 'Сохранить калибровку' : c.own ? 'Сохранить уровень' : 'Сохранить'}</button><button class="btn" id="c-cancel">Отмена</button></div></section>`;
     return h;
   }
   const sameParams = (a, b) => JSON.stringify(CR.sanitize(a)) === JSON.stringify(CR.sanitize(b));
@@ -417,15 +450,29 @@
       st.calib[c.calib.sid][c.calib.lvl] = params;
       creator = null; App.save(); toast('Уровень откалиброван'); render(); return;
     }
+    if (c.own) {
+      const cur = customOf(c.own.cid); cur.levels = CR.levelList(cur);
+      const lv = c.own.lvl === 'v' ? 'v-' + Date.now().toString(36) : c.own.lvl, ex = cur.levels.find(l => l.id === lv);
+      const lname = lv.startsWith('v-') ? (name || 'Режим').slice(0, 30) : CR.STD[lv], n = runsOf(cur.id, lv).length;
+      if (ex && !sameParams(ex.params, params) && n && !force) { confirmModal(`Параметры уровня изменились — ${n} забегов на нём будут удалены, чтобы рекорды были честными. Сохранить?`, 'Да, сохранить', () => saveCreator(true)); return; }
+      if (ex) { if (!sameParams(ex.params, params)) st.runs = st.runs.filter(r => !(r.s === cur.id && r.l === lv)); Object.assign(ex, { name: lname, params }); }
+      else cur.levels.push({ id: lv, name: lname, params });
+      const order = id => id === 'easy' ? 0 : id === 'hard' ? 1 : 2;
+      cur.levels.sort((a, b) => order(a.id) - order(b.id));
+      st.sel.scen = cur.id; st.sel.level = lv;
+      creator = null; view = 'detail'; App.save(); render(); return;
+    }
     st.custom = st.custom || [];
     if (!c.id) {
       const id = 'c-' + Date.now().toString(36);
-      st.custom.push({ id, name, params, dur: c.dur, cat: c.cat });
+      st.custom.push({ id, name, params, levels: CR.cleanLevels(c.levels), dur: c.dur, cat: c.cat });
       st.sel.scen = id; st.sel.level = 'normal';
     } else {
-      const cur = customOf(c.id), changed = !sameParams(cur.params, params) || cur.dur !== c.dur, n = runsOf(c.id).length;
-      if (changed && n && !force) { confirmModal(`Параметры изменились — ${n} забегов этого сценария будут удалены, чтобы рекорды были честными. Сохранить?`, 'Да, сохранить', () => saveCreator(true)); return; }
-      if (changed) st.runs = st.runs.filter(r => r.s !== c.id);
+      // параметры «Среднего» — сбрасываем только его забеги; длительность для рейтинга — все уровни
+      const cur = customOf(c.id), pCh = !sameParams(cur.params, params), dCh = cur.dur !== c.dur;
+      const gone = r => r.s === c.id && (dCh || r.l === 'normal'), n = st.runs.filter(gone).length;
+      if ((pCh || dCh) && n && !force) { confirmModal(`Параметры изменились — ${n} забегов будут удалены, чтобы рекорды были честными. Сохранить?`, 'Да, сохранить', () => saveCreator(true)); return; }
+      if (pCh || dCh) st.runs = st.runs.filter(r => !gone(r));
       Object.assign(cur, { name, params, dur: c.dur, cat: c.cat });
       st.sel.scen = c.id; st.sel.level = 'normal';
     }
@@ -439,9 +486,19 @@
       else { openCreator(c.id); render(); }
       return true;
     }
+    if (t.dataset.onew) { const lv = t.dataset.onew; openCreator(null, null, { cid: st.sel.scen, lvl: lv, isNew: true, from: st.sel.level }); view = 'detail'; render(); return true; }
+    if (t.dataset.oedit) { openCreator(null, null, { cid: st.sel.scen, lvl: t.dataset.oedit }); view = 'detail'; render(); return true; }
+    if (t.dataset.odel) {
+      const c = customOf(st.sel.scen), lv = t.dataset.odel, n = runsOf(c.id, lv).length;
+      confirmModal(`Удалить уровень «${lvlName(lv)}»${n ? ` и его статистику (${n} забегов)` : ''}?`, 'Удалить', () => {
+        c.levels = CR.levelList(c).filter(l => l.id !== lv); st.runs = st.runs.filter(r => !(r.s === c.id && r.l === lv));
+        st.sel.level = 'normal'; App.save(); render();
+      });
+      return true;
+    }
     if (t.dataset.cdup) {
       const c = customOf(t.dataset.cdup), id = 'c-' + Date.now().toString(36);
-      st.custom.push(c.base ? { id, name: (c.name + ' (копия)').slice(0, 40), base: c.base, params: CR.cleanRaw(c.params), dur: c.dur, cat: c.cat } : { id, name: (c.name + ' (копия)').slice(0, 40), params: CR.sanitize(c.params), dur: c.dur, cat: c.cat });
+      st.custom.push(c.base ? { id, name: (c.name + ' (копия)').slice(0, 40), base: c.base, params: CR.cleanRaw(c.params), dur: c.dur, cat: c.cat } : { id, name: (c.name + ' (копия)').slice(0, 40), params: CR.sanitize(c.params), levels: CR.cleanLevels(c.levels), dur: c.dur, cat: c.cat });
       st.sel.scen = id; st.sel.level = 'normal'; shareCode = null; App.save(); render(); return true;
     }
     if (t.dataset.cshare) { const c = customOf(t.dataset.cshare); shareCode = shareCode && shareCode.id === c.id ? null : { id: c.id, code: CR.encode(c) }; renderMain(); return true; }
@@ -461,7 +518,7 @@
       const code = $('c-import').value, d = CR.decode(code);
       if (!d) { toast('Не похоже на код сценария AimLite.'); return true; }
       if (d.base) { const id = 'c-' + Date.now().toString(36); st.custom.push({ id, name: d.name, base: d.base, params: d.params, dur: d.dur, cat: d.cat }); creator = null; st.sel.scen = id; st.sel.level = 'normal'; App.save(); render(); toast('Сценарий добавлен'); return true; }
-      Object.assign(creator, { name: d.name, params: d.params, dur: d.dur, cat: d.cat || 'mine', imp: '' }); renderMain(); toast('Загружено — проверьте и сохраните.'); return true;
+      Object.assign(creator, { name: d.name, params: d.params, levels: d.levels, dur: d.dur, cat: d.cat || 'mine', imp: '' }); renderMain(); toast('Загружено — проверьте и сохраните.'); return true;
     }
     if (t.dataset.ccat) { readCreatorName(); creator.cat = t.dataset.ccat; renderMain(); return true; }
     if (t.dataset.cshield) { readCreatorName(); const v = t.dataset.cshield; creator.params.shield = v !== 'none'; if (v !== 'none') creator.params.shType = v; creator.params = CR.sanitize(creator.params); renderMain(); return true; }
@@ -491,7 +548,8 @@
   }
 
   // ---------- Bardoz Learning ----------
-  const learnOpts = () => Object.assign({ line: true, ou: true, trace: true, profile: 'none' }, st.learn || {});
+  const learnOpts = () => App.learnOpts(scen());
+  const setLearn = (k, v) => { const sc = scen(); st.learnBy = st.learnBy || {}; st.learnBy[sc.id] = Object.assign(learnOpts(), { [k]: v }); App.save(); };
   function learnToggles() {
     const o = learnOpts();
     const chk = (k, t, d) => `<label class="chk"><input type="checkbox" data-learn="${k}"${o[k] ? ' checked' : ''}><span><b>${t}</b><br><span class="d">${d}</span></span></label>`;
@@ -658,19 +716,20 @@
         <p class="note">«Как в системе» переключается вместе с темой Windows, macOS или телефона. Арена тоже меняет цвета.</p></div>
       <div class="card" id="set-colors"><h2>Цвета шаров</h2><div class="seg">${App.COLOR_PRESETS.map((pr, i) => `<button class="chip" data-cpre="${i}">${pr.name}</button>`).join('')}</div>
         <div class="swatches" style="margin-top:14px">${App.BALL_COLORS.map(d => `<label><input type="color" data-bcol="${d.k}" value="${App.theme.color(d.k)}">${d.label}</label>`).join('')}</div>
+        <div class="fields" style="margin-top:14px"><label>Цель перед концом времени жизни<select data-dying="1"><option value="fade"${st.dying !== 'color' ? ' selected' : ''}>Становится прозрачной</option><option value="color"${st.dying === 'color' ? ' selected' : ''}>Перекрашивается в «Угасающая цель»</option></select></label></div>
         <p class="note">Свечение шара подстраивается под цвет. «Для дальтоников» заменяет красный/зелёный на оранжевый/голубой.</p></div>
       <div class="card" id="set-snd"><h2>Звуки</h2><div class="fields">
         ${Object.entries(App.SOUNDS).map(([k, d]) => `<label>${d.label}<span class="snd"><select data-snd="${k}">${d.opts.map(([v, t]) => `<option value="${v}"${((st.snd || {})[k] || d.def) === v ? ' selected' : ''}>${t}</option>`).join('')}</select><button class="btn icon" data-play="${k}" aria-label="Прослушать">▶</button></span></label>`).join('')}
       </div><p class="note">«Появление цели» объёмное: слышно, с какой стороны появился шар.</p></div>
       <div class="card" id="set-dev"><h2>Разработчику</h2>
-        <div class="lgrid"><label class="chk"><input type="checkbox" data-calibmode="1"${st.calibMode ? ' checked' : ''}><span><b>Режим редактора встроенных сценариев</b><br><span class="d">У встроенных сценариев появятся «Название и категория» (имя, описание, перенос в другую группу) и «Калибровать» — параметры лёгкого, среднего и сложного уровня.</span></span></label></div>
+        ${EDIT_BUILTINS ? '<p class="note">Сейчас встроенные сценарии открыты для правки: в карточке сценария есть «Название и категория» и «Изменить уровень» для лёгкого, среднего и сложного.</p>' : `<div class="lgrid"><label class="chk"><input type="checkbox" data-calibmode="1"${st.calibMode ? ' checked' : ''}><span><b>Режим редактора встроенных сценариев</b><br><span class="d">У встроенных сценариев появятся «Название и категория» (имя, описание, перенос в другую группу) и «Изменить уровень» — параметры лёгкого, среднего и сложного уровня.</span></span></label></div>`}
         <p class="note">Откалибровано уровней: ${nCal}. Изменено встроенных: ${Object.keys(st.over || {}).length}. Своих сценариев: ${(st.custom || []).length}. Плейлистов: ${(st.playlists || []).length}. Выгрузка собирает всё это в один файл — его можно отправить разработчику, чтобы сделать значениями по умолчанию.</p>
         <div class="row" style="margin-top:12px"><button class="btn" id="dev-export">Выгрузить калибровку и сценарии</button><button class="btn" id="dev-download">Скачать файлом</button>${nCal ? '<button class="btn ghost" id="dev-reset">Сбросить калибровку</button>' : ''}</div>
         <textarea id="dev-code" placeholder="Сюда выгрузится JSON. Чтобы загрузить чужую калибровку — вставьте JSON и нажмите «Загрузить»." style="margin-top:12px"></textarea>
         <div class="row" style="margin-top:8px"><button class="btn sm" id="dev-import">Загрузить из текста</button></div></div>
     </div>`;
   }
-  function devBundle() { return JSON.stringify({ app: 'AimLite', version: App.VERSION, calib: st.calib || {}, over: st.over || {}, custom: st.custom || [], playlists: st.playlists || [] }, null, 1); }
+  function devBundle() { return JSON.stringify({ app: 'AimLite', version: App.VERSION, calib: st.calib || {}, over: st.over || {}, custom: st.custom || [], presets: st.presets || {}, playlists: st.playlists || [] }, null, 1); }
 
   // ---------- Отрисовка ----------
   let rendering = false;
@@ -831,9 +890,10 @@
   document.addEventListener('change', e => {
     const el = e.target;
     const clamp = () => { let v = parseFloat(el.value); if (!isFinite(v)) return null; v = Math.min(+el.max, Math.max(+el.min, v)); el.value = v; return v; };
-    if (el.dataset.learn) { st.learn = learnOpts(); st.learn[el.dataset.learn] = el.checked; App.save(); return; }
-    if (el.dataset.prof) { st.learn = learnOpts(); st.learn.profile = el.dataset.prof; App.save(); return; }
+    if (el.dataset.learn) { setLearn(el.dataset.learn, el.checked); return; }
+    if (el.dataset.prof) { setLearn('profile', el.dataset.prof); return; }
     if (el.dataset.fps) { st.showFps = el.checked; App.save(); return; }
+    if (el.dataset.dying) { st.dying = el.value; App.save(); return; }
     if (el.dataset.calibmode) { st.calibMode = el.checked; App.save(); toast(el.checked ? 'Режим калибровки включён — кнопка появится у встроенных сценариев' : 'Режим калибровки выключен'); return; }
     if (el.dataset.snd) { st.snd = st.snd || {}; st.snd[el.dataset.snd] = el.value; App.save(); App.sfx.init(); playDemo(el.dataset.snd); return; }
     if (el.dataset.mouse) { const v = clamp(); if (v == null) return; st.mouse[el.dataset.mouse] = v; App.save(); $('cmtext').textContent = cmText(); return; }
