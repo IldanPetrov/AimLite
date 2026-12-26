@@ -19,7 +19,9 @@
 
 ## Видео
 
-<!-- ВИДЕО: на github.com откройте этот файл карандашом и перетащите AimLite-promo.mp4 на эту строку -->
+<a href="https://ildanpetrov.github.io/AimLite/docs/media/promo.mp4"><img src="docs/media/social-preview.png" alt="Смотреть видео AimLite" width="720"></a>
+
+**[▶ Смотреть видео (47 с)](https://ildanpetrov.github.io/AimLite/docs/media/promo.mp4)**
 
 ## Возможности
 
