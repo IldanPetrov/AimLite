@@ -3,11 +3,12 @@
 # AimLite
 
 [![Release](https://img.shields.io/github/v/release/IldanPetrov/AimLite?label=версия&color=2ee6d6)](https://github.com/IldanPetrov/AimLite/releases/latest)
-[![CI](https://github.com/IldanPetrov/AimLite/actions/workflows/ci.yml/badge.svg)](https://github.com/IldanPetrov/AimLite/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![No build step](https://img.shields.io/badge/сборка-не%20нужна-555)
 
 **[▶ Играть в браузере](https://ildanpetrov.github.io/AimLite/)** · [Скачать последнюю версию](https://github.com/IldanPetrov/AimLite/releases/latest) · [Что нового](CHANGELOG.md)
+
+<img src="docs/media/demo.gif" alt="AimLite: Multishot и разбор фликов" width="720">
 
 </div>
 
@@ -15,6 +16,10 @@
 Трекинг, флики, переключение целей, свои режимы, редактор перекрестия, статистика и рекорды. Интерфейс на русском.
 
 *English summary below.*
+
+## Видео
+
+<!-- ВИДЕО: на github.com откройте этот файл карандашом и перетащите AimLite-promo.mp4 на эту строку -->
 
 ## Возможности
 
